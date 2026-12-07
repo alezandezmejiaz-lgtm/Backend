@@ -107,21 +107,21 @@ test('A-05: solo el booleano true confirma la contraseña', async () => {
 
 // Verifica el comportamiento ante fallos de cada operación externa.
 test('A-06: un fallo de búsqueda, comparación o emisión no expone detalle ni credencial', async () => {
-  // Asocia cada operación fallida con las llamadas que se esperan en comparación y emisión.
+  // Asocia cada operación fallida con el resultado y las llamadas esperadas en comparación y emisión.
   const escenarios = [
     // Si falla la búsqueda no se compara ni se emite.
-    ['buscar', 0, 0],
-    // Si falla la comparación no se emite.
-    ['verificar', 1, 0],
-    // Si falla la emisión, ya se había comparado y solicitado una vez.
-    ['emitir', 1, 1]
+    ['buscar', 'no_disponible', 0, 0],
+    // Si el comparador falla siempre, se intenta el respaldo y no se emite.
+    ['verificar', 'no_disponible', 2, 0],
+    // Si falla la emisión se responde como un rechazo, para no confirmar la contraseña.
+    ['emitir', 'rechazado', 1, 1]
   ];
   // Ejecuta cada punto de fallo.
-  for (const [falla, comparaciones, emisiones] of escenarios) {
+  for (const [falla, resultado, comparaciones, emisiones] of escenarios) {
     // Obtiene la decisión; la promesa no debe rechazarse.
     const { salida, llamadas } = await ejecutar({ falla });
-    // La salida solo indica indisponibilidad, sin el texto del error.
-    assert.deepEqual(salida, { resultado: 'no_disponible' }, falla);
+    // La salida solo lleva la categoría esperada, sin el texto del error ni credencial.
+    assert.deepEqual(salida, { resultado }, falla);
     // Comprueba cuántas comparaciones llegaron a hacerse.
     assert.equal(llamadas.verificar.length, comparaciones, falla);
     // Comprueba cuántas emisiones llegaron a pedirse.
@@ -149,8 +149,8 @@ test('A-06: una credencial vacía o de otro tipo no produce aceptación', async 
   for (const credencial of ['', null, 123, {}]) {
     // Ejecuta el intento con esa respuesta.
     const { salida } = await ejecutar({ credencial });
-    // La salida no debe incluir la respuesta del emisor.
-    assert.deepEqual(salida, { resultado: 'no_disponible' });
+    // Se responde como un rechazo y la salida no incluye la respuesta del emisor.
+    assert.deepEqual(salida, { resultado: 'rechazado' });
   }
 });
 
@@ -193,8 +193,8 @@ test('A-09: acepta el máximo BIGINT y no emite con un identificador inválido',
   for (const id_usuario of ['9223372036854775808', '0', 101, undefined]) {
     // Ejecuta el acceso con la cuenta inconsistente.
     const { salida, llamadas } = await ejecutar({ cuenta: crearCuenta({ id_usuario }) });
-    // Se informa indisponibilidad.
-    assert.deepEqual(salida, { resultado: 'no_disponible' }, String(id_usuario));
+    // Se responde como un rechazo, para no confirmar que la contraseña era correcta.
+    assert.deepEqual(salida, { resultado: 'rechazado' }, String(id_usuario));
     // No se solicita credencial.
     assert.equal(llamadas.emitir.length, 0, String(id_usuario));
   }
@@ -213,6 +213,93 @@ test('rechaza construir el servicio sin todas sus dependencias', () => {
   }
   // Tampoco puede construirse sin argumentos.
   assert.throws(() => crearAutenticacionService(), TypeError);
+});
+
+// Ejecuta un intento acumulando los argumentos que reciba el receptor de avisos.
+async function ejecutarConAvisos(opciones, cambios = {}) {
+  // Prepara dobles independientes.
+  const { dependencias, llamadas } = crearDobles(opciones);
+  // Acumula cada aviso con todos sus argumentos.
+  const avisos = [];
+  // Añade el receptor y las sustituciones del escenario.
+  const servicio = crearAutenticacionService({ ...dependencias, registrarAviso: (...argumentos) => avisos.push(argumentos), ...cambios });
+  // Espera la decisión.
+  const salida = await servicio.autenticar(crearEntrada());
+  // Entrega los observables.
+  return { salida, llamadas, avisos };
+}
+
+// Verifica la uniformidad tras una contraseña correcta y la clasificación interna.
+test('B-01: fallos de emisión o de identificador se ven como un rechazo y se clasifican sin datos', async () => {
+  // Describe cada causa con las opciones del doble y el código interno esperado.
+  const escenarios = [
+    // El emisor lanza.
+    [{ falla: 'emitir' }, 'emision_fallida'],
+    // El emisor devuelve un valor inutilizable.
+    [{ credencial: '' }, 'emision_invalida'],
+    // El identificador no es válido.
+    [{ cuenta: crearCuenta({ id_usuario: '0' }) }, 'identificador_inconsistente']
+  ];
+  // Obtiene como referencia el rechazo por contraseña errónea.
+  const referencia = await ejecutarConAvisos({ coincide: false });
+  // Un rechazo corriente no genera avisos.
+  assert.deepEqual(referencia.avisos, []);
+  // Ejecuta cada causa.
+  for (const [opciones, codigo] of escenarios) {
+    // Obtiene salida y avisos.
+    const { salida, avisos } = await ejecutarConAvisos(opciones);
+    // La salida es idéntica a la de una contraseña errónea.
+    assert.deepEqual(salida, referencia.salida, codigo);
+    // El aviso tiene un único argumento: el código fijo.
+    assert.deepEqual(avisos, [[codigo]]);
+  }
+});
+
+// Verifica que un fallo del comparador no distinga cuentas existentes.
+test('B-02: un fallo aislado de comparación es un rechazo, también sin cuenta', async () => {
+  // Recorre una cuenta existente y una inexistente.
+  for (const cuenta of [crearCuenta(), null]) {
+    // Cuenta las invocaciones del comparador sustituto.
+    let invocaciones = 0;
+    // Falla solo la primera comparación; la de respaldo responde true y no debe autorizar.
+    const verificarContrasena = async () => { invocaciones += 1; if (invocaciones === 1) throw new Error('detalle-interno-sintetico'); return true; };
+    // Ejecuta con ese comparador.
+    const { salida, llamadas, avisos } = await ejecutarConAvisos({ cuenta }, { verificarContrasena });
+    // Es un rechazo común.
+    assert.deepEqual(salida, { resultado: 'rechazado' });
+    // Hubo comparación y respaldo.
+    assert.equal(invocaciones, 2);
+    // Nunca se emite.
+    assert.equal(llamadas.emitir.length, 0);
+    // Queda un código interno sin datos.
+    assert.deepEqual(avisos, [['comparacion_fallida_aislada']]);
+  }
+});
+
+// Verifica la clasificación de caídas y una cuenta ilegible.
+test('B-09: caídas y cuentas ilegibles producen códigos fijos sin datos', async () => {
+  // Provoca la caída de la búsqueda.
+  assert.deepEqual((await ejecutarConAvisos({ falla: 'buscar' })).avisos, [['busqueda_no_disponible']]);
+  // Provoca la caída total del comparador.
+  assert.deepEqual((await ejecutarConAvisos({ falla: 'verificar' })).avisos, [['comparacion_no_disponible']]);
+  // Define una cuenta cuyo campo falla al leerse.
+  const cuenta = { get rol() { throw new Error('detalle-interno-sintetico'); } };
+  // Ejecuta con la cuenta ilegible.
+  const { salida, avisos } = await ejecutarConAvisos({ cuenta });
+  // Se ve como un rechazo.
+  assert.deepEqual(salida, { resultado: 'rechazado' });
+  // Se clasifica internamente.
+  assert.deepEqual(avisos, [['cuenta_ilegible']]);
+});
+
+// Verifica que el receptor sea opcional pero no pueda ser de otro tipo ni decidir.
+test('el receptor de avisos no altera la decisión y debe ser una función si se indica', async () => {
+  // Un valor que no es función impide construir.
+  assert.throws(() => crearAutenticacionService({ ...crearDobles().dependencias, registrarAviso: null }), TypeError);
+  // Usa un receptor que lanza.
+  const { salida } = await ejecutarConAvisos({ falla: 'emitir' }, { registrarAviso: () => { throw new Error('detalle-interno-sintetico'); } });
+  // La decisión no cambia.
+  assert.deepEqual(salida, { resultado: 'rechazado' });
 });
 
 // Observa la consola durante un éxito, un fallo y una entrada inválida.

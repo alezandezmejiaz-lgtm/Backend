@@ -92,6 +92,28 @@ test('limita el correo a 150 caracteres contados como puntos de código', () => 
   assert.notEqual(validarCredenciales({ ...crearEntrada(), correo: '😀'.repeat(150) }), null);
 });
 
+// Comprueba que un texto masivo no obligue a reservar un arreglo de su tamaño.
+test('H4: un correo masivo se rechaza sin convertirlo en arreglo', (contexto) => {
+  // Prepara las entradas largas antes de observar Array.from.
+  const masiva = { ...crearEntrada(), correo: 'a'.repeat(5000000) };
+  // Entrada con una unidad más que el doble del máximo.
+  const justa = { ...crearEntrada(), correo: 'a'.repeat(301) };
+  // Observa Array.from conservando su comportamiento.
+  const observador = contexto.mock.method(Array, 'from');
+  // El texto masivo se rechaza.
+  const salidaMasiva = validarCredenciales(masiva);
+  // El de 301 unidades también.
+  const salidaJusta = validarCredenciales(justa);
+  // Anota las llamadas antes de restaurar.
+  const llamadas = observador.mock.callCount();
+  // Restaura la función original.
+  observador.mock.restore();
+  // Ambos fueron rechazados.
+  assert.deepEqual([salidaMasiva, salidaJusta], [null, null]);
+  // No se creó ningún arreglo.
+  assert.equal(llamadas, 0);
+});
+
 // Comprueba que un objeto hostil no provoque una excepción.
 test('devuelve null si leer la entrada lanza un error', () => {
   // Define un correo cuyo acceso falla y una contraseña normal.

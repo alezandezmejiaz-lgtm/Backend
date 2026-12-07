@@ -25,6 +25,8 @@ export function validarCredenciales(entrada) {
     if (typeof correo !== 'string' || correo.length === 0) return null;
     // La contraseña debe ser un texto con al menos un carácter; su contenido no se modifica.
     if (typeof contrasena !== 'string' || contrasena.length === 0) return null;
+    // Un punto de código ocupa como máximo dos unidades: si se supera el doble, se rechaza sin crear el arreglo.
+    if (correo.length > MAXIMO_CARACTERES_CORREO * 2) return null;
     // Cuenta puntos de código, como VARCHAR cuenta caracteres, en vez de unidades UTF-16 de JavaScript.
     if (Array.from(correo).length > MAXIMO_CARACTERES_CORREO) return null;
     // Entrega una copia independiente, que ya no depende del objeto recibido.
