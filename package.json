@@ -1,12 +1,14 @@
 {
   "//": {
-    "proposito": "Manifiesto nuevo del Backend para TSK-045, alcance aislado M1. JSON no admite comentarios, por eso cada clave se documenta aqui.",
+    "proposito": "Manifiesto del Backend desarrollado desde cero (TSK-045). JSON no admite comentarios, por eso cada clave se documenta aqui.",
     "name": "Nombre del paquete usado por npm para identificar el proyecto.",
     "version": "Version inicial del Backend desarrollado desde cero.",
     "private": "Impide publicar accidentalmente el paquete en un registro de npm.",
     "type": "Hace que Node interprete los archivos .js como modulos ES (import y export).",
-    "scripts.test": "Ejecuta el probador integrado de Node sobre los archivos *.test.js; no usa librerias externas.",
-    "dependencias": "No se declara ninguna: M1 usa solo codigo propio y modulos integrados de Node."
+    "scripts.test": "Ejecuta el probador integrado de Node sobre los archivos *.test.js.",
+    "dependencies": "Versiones exactas, sin rangos; el archivo package-lock.json fija ademas la huella de cada paquete.",
+    "dependencies.argon2": "Hash de contrasenas Argon2id (RNF-008) con binario precompilado; se instala sin ejecutar scripts (--ignore-scripts).",
+    "dependencies.jose": "Firma y verificacion de JWT HS256 (RNF-010), sin dependencias transitivas."
   },
   "name": "backend",
   "version": "0.1.0",
@@ -14,5 +16,9 @@
   "type": "module",
   "scripts": {
     "test": "node --test"
+  },
+  "dependencies": {
+    "argon2": "0.45.2",
+    "jose": "6.2.19"
   }
 }
