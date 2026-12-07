@@ -1,40 +1,18 @@
 {
+  "//": {
+    "proposito": "Manifiesto nuevo del Backend para TSK-045, alcance aislado M1. JSON no admite comentarios, por eso cada clave se documenta aqui.",
+    "name": "Nombre del paquete usado por npm para identificar el proyecto.",
+    "version": "Version inicial del Backend desarrollado desde cero.",
+    "private": "Impide publicar accidentalmente el paquete en un registro de npm.",
+    "type": "Hace que Node interprete los archivos .js como modulos ES (import y export).",
+    "scripts.test": "Ejecuta el probador integrado de Node sobre los archivos *.test.js; no usa librerias externas.",
+    "dependencias": "No se declara ninguna: M1 usa solo codigo propio y modulos integrados de Node."
+  },
   "name": "backend",
-  "version": "1.0.0",
-  "description": "Este directorio contiene instrucciones específicas para el repositorio Backend. Leer `AGENTS.md` y los documentos dentro de `docs/` antes de iniciar tareas.",
-  "main": "src/server.js",
-  "directories": {
-    "doc": "docs",
-    "test": "tests"
-  },
-  "scripts": {
-    "test": "node --test",
-    "start": "node src/server.js",
-    "dev": "nodemon src/server.js",
-    "provision:prueba": "node src/seeders/provisionTestAdmin.js"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/alezandezmejiaz-lgtm/Backend.git"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "version": "0.1.0",
+  "private": true,
   "type": "module",
-  "bugs": {
-    "url": "https://github.com/alezandezmejiaz-lgtm/Backend/issues"
-  },
-  "homepage": "https://github.com/alezandezmejiaz-lgtm/Backend#readme",
-  "dependencies": {
-    "bcrypt": "^6.0.0",
-    "cors": "^2.8.6",
-    "dotenv": "^18.0.10",
-    "express": "^5.3.0",
-    "jsonwebtoken": "^9.0.3",
-    "mysql2": "^3.24.6",
-    "sequelize": "^6.37.8"
-  },
-  "devDependencies": {
-    "nodemon": "^3.1.14"
+  "scripts": {
+    "test": "node --test"
   }
 }
