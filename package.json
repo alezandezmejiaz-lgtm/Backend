@@ -8,7 +8,12 @@
     "scripts.test": "Ejecuta el probador integrado de Node sobre los archivos *.test.js.",
     "dependencies": "Versiones exactas, sin rangos; el archivo package-lock.json fija ademas la huella de cada paquete.",
     "dependencies.argon2": "Hash de contrasenas Argon2id (RNF-008) con binario precompilado; se instala sin ejecutar scripts (--ignore-scripts).",
-    "dependencies.jose": "Firma y verificacion de JWT HS256 (RNF-010), sin dependencias transitivas."
+    "dependencies.jose": "Firma y verificacion de JWT HS256 (RNF-010), sin dependencias transitivas.",
+    "dependencies.mysql2": "Controlador de MySQL previsto para el acceso a datos con Sequelize; ningun codigo de src lo importa ni se conecta. Las pruebas lo cargan mediante Sequelize con la conexion sustituida. Su dependencia par @types/node solo aporta declaraciones de tipos.",
+    "devDependencies": "Autorizadas SOLO para desarrollo y pruebas controladas; NO aprobadas para produccion.",
+    "devDependencies.sequelize": "ORM usado por las pruebas sin base de datos (TSK-045). Depende de dottie, marcado como obsoleto en npm; su aceptacion es temporal.",
+    "overrides": "Sustituciones forzadas de dependencias transitivas; requieren aprobacion y revision al cambiar de version.",
+    "overrides.sequelize.uuid": "Fuerza uuid 11.1.1 bajo sequelize para evitar GHSA-w5hq-g745-h8pq. Queda FUERA del rango ^8.3.2 que sequelize declara; aceptacion temporal, NO aprobada para produccion."
   },
   "name": "backend",
   "version": "0.1.0",
@@ -19,6 +24,15 @@
   },
   "dependencies": {
     "argon2": "0.45.2",
-    "jose": "6.2.19"
+    "jose": "6.2.19",
+    "mysql2": "3.24.6"
+  },
+  "devDependencies": {
+    "sequelize": "6.37.8"
+  },
+  "overrides": {
+    "sequelize": {
+      "uuid": "11.1.1"
+    }
   }
 }
