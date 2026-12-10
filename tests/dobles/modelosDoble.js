@@ -53,6 +53,18 @@ export function crearFilaDefectuosa(propiedad, mecanismo, fallar) {
   return fila;
 }
 
+// Imita solo las dos piezas de Sequelize que el repositorio usa para enlazar el correo.
+export class SequelizeSimulado {
+  // Ofrece un operador de igualdad ficticio en el mismo lugar que la librería: una propiedad estática Op.
+  static Op = Object.freeze({ eq: Symbol('eq-simulado') });
+
+  // Envuelve el texto recibido en un objeto reconocible, sin interpretarlo como SQL.
+  literal(texto) {
+    // Devuelve el marcador para que la prueba pueda compararlo.
+    return { literal: texto };
+  }
+}
+
 // Crea los dos modelos simulados y registra cómo se usan.
 export function crearModelosDoble({
   // Respuesta de findOne; null representa que no hay coincidencia.
@@ -83,6 +95,8 @@ export function crearModelosDoble({
   const rolModel = conProhibidas({});
   // El modelo de usuarios ofrece la única lectura permitida.
   const usuarioModel = conProhibidas({
+    // Asocia el modelo con la instancia simulada que declara el marcador.
+    sequelize: new SequelizeSimulado(),
     // Usa un método normal para poder observar el contexto con que se invoca.
     async findOne(opciones) {
       // Registra las opciones recibidas.

@@ -69,6 +69,15 @@ function preparar({
       queueMicrotask(() => retorno(error, filas));
       // Ofrece el método que Sequelize invoca sobre lo devuelto.
       return { setMaxListeners() {} };
+    },
+    // Recibe la lectura preparada, con el texto SQL y los parámetros separados.
+    execute(sql, parametros, retorno) {
+      // Guarda el SQL con marcadores; los parámetros no se ejecutan ni se interpretan.
+      sentencias.push(sql);
+      // Devuelve el resultado de forma asíncrona.
+      queueMicrotask(() => retorno(error, filas));
+      // Ofrece el método que Sequelize invoca sobre lo devuelto.
+      return { setMaxListeners() {} };
     }
   };
   // Sustituye la obtención de conexiones.

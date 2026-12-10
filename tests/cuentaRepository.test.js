@@ -16,7 +16,7 @@ import { crearAutenticacionService } from '../src/services/autenticacionService.
 // Importa entradas, marcadores y operaciones simuladas del servicio.
 import { CORREO_SINTETICO, HASH_SINTETICO, HASH_REFERENCIA_SINTETICO, crearDobles, crearEntrada } from './dobles/autenticacionDobles.js';
 // Importa los modelos simulados.
-import { crearFila, crearFilaConColumnasAjenas, crearFilaDefectuosa, crearModelosDoble } from './dobles/modelosDoble.js';
+import { crearFila, crearFilaConColumnasAjenas, crearFilaDefectuosa, crearModelosDoble, SequelizeSimulado } from './dobles/modelosDoble.js';
 
 // Monta el repositorio sobre dobles configurados para cada escenario.
 function montar(opciones) {
@@ -32,12 +32,22 @@ function errorEsperado(codigo) {
   return { name: 'ErrorCuentaRepository', message: 'No fue posible leer la cuenta.', codigo };
 }
 
+// Construye un modelo de usuarios mínimo con la lectura que necesite cada prueba.
+function modeloConLectura(findOne) {
+  // Añade la instancia simulada que el repositorio exige para enlazar el correo.
+  return { findOne, sequelize: new SequelizeSimulado() };
+}
+
 // Verifica que no pueda componerse sin modelos utilizables.
 test('R1: exige el modelo de usuarios con findOne y el modelo de roles', () => {
   // Obtiene modelos válidos para retirar piezas.
   const { usuarioModel, rolModel } = crearModelosDoble();
+  // Obtiene una lectura cualquiera para construir modelos que no permiten enlazar parámetros.
+  const { findOne } = usuarioModel;
+  // Reúne modelos sin instancia, sin literal y sin operador de igualdad.
+  const sinEnlace = [{ findOne }, { findOne, sequelize: { constructor: SequelizeSimulado } }, { findOne, sequelize: { literal: () => ({}) } }];
   // Recorre composiciones incompletas.
-  for (const modelos of [undefined, {}, { usuarioModel }, { rolModel }, { usuarioModel: {}, rolModel }]) {
+  for (const modelos of [undefined, {}, { usuarioModel }, { rolModel }, { usuarioModel: {}, rolModel }, ...sinEnlace.map((incompleto) => ({ usuarioModel: incompleto, rolModel }))]) {
     // Cada una falla al construir con un mensaje fijo.
     assert.throws(() => crearCuentaRepository(modelos), { name: 'TypeError', message: 'Modelos de cuenta incompletos.' });
   }
@@ -65,8 +75,10 @@ test('R1: hace una sola consulta mínima, con alias rol, LEFT JOIN y sin registr
   assert.deepStrictEqual(registro.consultas[0], {
     // Columnas mínimas de usuarios.
     attributes: ['id_usuario', 'estado', 'password_hash'],
-    // El correo es el único criterio.
-    where: { correo: CORREO_SINTETICO },
+    // El correo es el único criterio y se compara con el marcador constante.
+    where: { correo: { [SequelizeSimulado.Op.eq]: { literal: '$correo' } } },
+    // El valor viaja separado como parámetro.
+    bind: { correo: CORREO_SINTETICO },
     // Unión opcional con el nombre del rol.
     include: [{ model: rolModel, as: 'rol', attributes: ['nombre'], required: false }],
     // Datos planos.
@@ -84,18 +96,20 @@ test('R1: hace una sola consulta mínima, con alias rol, LEFT JOIN y sin registr
   assert.deepEqual(registro.prohibidas, []);
 });
 
-// Verifica que el correo no se transforme ni forme parte de texto SQL.
-test('R1: entrega el correo tal cual como valor, sin normalizarlo ni concatenarlo', async () => {
-  // Reúne textos con mayúsculas, espacios, acentos, comodines y sintaxis SQL ficticia.
-  const correos = ['  Persona.Sintetica@Example.TEST ', 'persoña@example.test', 'é@example.test', "a' OR '1'='1", '%@example.test', ''];
+// Verifica que el correo no se transforme ni forme parte de las opciones que generan el texto SQL.
+test('R1: entrega el correo tal cual en bind, sin normalizarlo ni concatenarlo', async () => {
+  // Reúne mayúsculas, espacios, acentos, comodines, comillas, barras, marcadores y sintaxis SQL ficticia.
+  const correos = ['  Persona.Sintetica@Example.TEST ', 'persoña@example.test', 'é@example.test', "a' OR '1'='1", "\\' OR 1=1 -- ", '"$correo$1$$', '%@example.test', ''];
   // Recorre cada texto.
   for (const correo of correos) {
     // Monta una búsqueda sin coincidencias.
     const { repositorio, registro } = montar({ fila: null });
     // La respuesta es ausencia.
     assert.equal(await repositorio.buscarCuentaPorCorreo(correo), null);
-    // El valor llega idéntico y aislado en su opción.
-    assert.deepStrictEqual(registro.consultas[0].where, { correo });
+    // El valor llega idéntico y aislado como parámetro.
+    assert.deepStrictEqual(registro.consultas[0].bind, { correo });
+    // El criterio no cambia según el valor recibido.
+    assert.deepStrictEqual(registro.consultas[0].where, { correo: { [SequelizeSimulado.Op.eq]: { literal: '$correo' } } });
   }
 });
 
@@ -133,7 +147,7 @@ test('R1: una respuesta que no es fila ni null produce error, no ausencia', asyn
   // Recorre respuestas impropias; se usa un modelo propio porque pasar undefined al doble activaría su valor por defecto.
   for (const respuesta of [undefined, false, 0, '']) {
     // Prepara modelos cuyo findOne devuelve la respuesta impropia.
-    const repositorio = crearCuentaRepository({ usuarioModel: { findOne: async () => respuesta }, rolModel: {} });
+    const repositorio = crearCuentaRepository({ usuarioModel: modeloConLectura(async () => respuesta), rolModel: {} });
     // La operación falla.
     await assert.rejects(repositorio.buscarCuentaPorCorreo(CORREO_SINTETICO), errorEsperado('respuesta_inesperada'));
   }
@@ -214,7 +228,7 @@ test('R1: un fallo de consulta lanza un error sin la causa ni datos de la consul
   // Recorre ambas formas.
   for (const findOne of lecturas) {
     // Crea el repositorio sobre la lectura defectuosa.
-    const repositorio = crearCuentaRepository({ usuarioModel: { findOne }, rolModel: {} });
+    const repositorio = crearCuentaRepository({ usuarioModel: modeloConLectura(findOne), rolModel: {} });
     // Captura el error entregado.
     const error = await repositorio.buscarCuentaPorCorreo(CORREO_SINTETICO).then(() => assert.fail('debió fallar'), (fallo) => fallo);
     // Es el error propio y no el original.
@@ -294,7 +308,7 @@ test('R1: un Proxy revocado como fila o como rol produce un error controlado y n
   // La revoca antes de usarla.
   filaRevocada.revoke();
   // La entrega mediante una función normal para que la promesa se resuelva dentro de la consulta.
-  const porFila = crearCuentaRepository({ usuarioModel: { findOne: async () => filaRevocada.proxy }, rolModel: {} });
+  const porFila = crearCuentaRepository({ usuarioModel: modeloConLectura(async () => filaRevocada.proxy), rolModel: {} });
   // Al esperar la respuesta se lee then, por lo que el fallo se clasifica como consulta fallida.
   await assert.rejects(porFila.buscarCuentaPorCorreo(CORREO_SINTETICO), errorEsperado('consulta_fallida'));
   // Crea un rol revocable.
@@ -321,13 +335,17 @@ test('R1: no escribe en la consola en éxito, ausencia ni error', async (context
 });
 
 // Revisa estáticamente los límites del módulo.
-test('R1: el repositorio no importa librerías, no convierte con Number ni escribe SQL', async () => {
+test('R1: el repositorio no importa librerías, no convierte con Number y su único SQL es el marcador', async () => {
   // Lee el código fuente.
   const fuente = await readFile(new URL('../src/repositories/cuentaRepository.js', import.meta.url), 'utf8');
   // Retira los comentarios para revisar solo instrucciones.
   const codigo = fuente.replace(/\/\/.*$/gm, '');
-  // Busca construcciones fuera del alcance de R1.
-  for (const prohibido of [/\bimport\b/, /\brequire\(/, /\bNumber\b/, /parseInt/, /\bconsole\b/, /\bprocess\b/, /\.query\(/, /literal\(/, /\bSELECT\b/i, /`/]) {
+  // Extrae cada llamada a literal junto con su argumento.
+  const literales = [...codigo.matchAll(/\bliteral\(([^)]*)\)/g)].map((coincidencia) => coincidencia[1]);
+  // Solo se admite una llamada y su argumento es el texto constante del marcador.
+  assert.deepStrictEqual(literales, ["'$correo'"]);
+  // Busca construcciones fuera del alcance de R1, incluido el reemplazo textual de valores.
+  for (const prohibido of [/\bimport\b/, /\brequire\(/, /\bNumber\b/, /parseInt/, /\bconsole\b/, /\bprocess\b/, /\.query\(/, /\breplacements\b/, /\.escape\(/, /\bSELECT\b/i, /`/]) {
     // Ninguna debe aparecer.
     assert.equal(prohibido.test(codigo), false, `no debe contener ${prohibido}`);
   }

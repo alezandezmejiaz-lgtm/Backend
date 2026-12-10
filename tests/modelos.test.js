@@ -13,6 +13,8 @@ import { definirModelosCuenta } from '../src/models/index.js';
 import { crearCuentaRepository } from '../src/repositories/cuentaRepository.js';
 // Importa la instancia y los tipos simulados.
 import { crearSequelizeDoble, crearTiposDoble } from './dobles/sequelizeDoble.js';
+// Importa las piezas simuladas que el repositorio usa para enlazar el correo.
+import { SequelizeSimulado } from './dobles/modelosDoble.js';
 
 // Define los modelos sobre dobles nuevos y devuelve todo lo observable.
 function montar() {
@@ -166,8 +168,15 @@ test('Modelos: la consulta del repositorio solo usa columnas y alias declarados,
   const { modelos, registro, rol, usuario } = montar();
   // Guardará las opciones de la consulta.
   let consulta;
+  // Asocia el modelo simulado con la instancia que declara el marcador del parámetro.
+  modelos.usuarioModel.sequelize = new SequelizeSimulado();
   // Añade al modelo simulado una lectura que no encuentra cuentas.
-  modelos.usuarioModel.findOne = async (opciones) => { consulta = opciones; return null; };
+  modelos.usuarioModel.findOne = async (opciones) => {
+    // Conserva las opciones que envió el repositorio para poder revisarlas después de la búsqueda.
+    consulta = opciones;
+    // Responde null para simular que ninguna cuenta coincide, sin consultar ninguna base de datos.
+    return null;
+  };
   // Ejecuta el repositorio con los modelos compuestos.
   await crearCuentaRepository(modelos).buscarCuentaPorCorreo('persona.sintetica@example.test');
   // Cada columna pedida o filtrada existe en usuarios.

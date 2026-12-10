@@ -1,5 +1,6 @@
 // TSK-045 (R1), capa repositories. Lee la identidad que consume la decisión de inicio de sesión (parte de RF-007, RF-008 y RF-012).
-// No crea conexiones, no escribe SQL ni modifica datos: recibe los modelos y solo invoca findOne con opciones.
+// No crea conexiones ni modifica datos: recibe los modelos y solo invoca findOne con opciones.
+// El correo viaja como parámetro enlazado (RNF-013); el único fragmento SQL propio es el marcador constante $correo.
 // Requiere que usuarioModel declare su asociación con rolModel mediante el alias 'rol' y la clave foránea usuarios.id_rol.
 
 // Forma textual que puede tener un BIGINT con signo: un signo menos opcional seguido solo de cifras.
@@ -20,8 +21,12 @@ export class ErrorCuentaRepository extends Error {
 
 // Crea el repositorio con modelos inyectados, lo que permite probarlo sin Sequelize ni base de datos.
 export function crearCuentaRepository({ usuarioModel, rolModel } = {}) { // El objeto vacío por defecto lleva al error controlado.
-  // Comprueba al componer que exista la operación de lectura y el modelo que se va a asociar.
-  if (typeof usuarioModel?.findOne !== 'function' || !rolModel) {
+  // Toma la instancia de Sequelize a la que pertenece el modelo, necesaria para declarar el marcador del parámetro.
+  const sequelize = usuarioModel?.sequelize;
+  // Obtiene el operador de igualdad de esa misma librería sin importarla en esta capa.
+  const operadorIgual = sequelize?.constructor?.Op?.eq;
+  // Comprueba la lectura, el modelo asociado y las dos piezas del enlace; sin ellas no se admite una vía alternativa con escape.
+  if (typeof usuarioModel?.findOne !== 'function' || !rolModel || typeof sequelize?.literal !== 'function' || typeof operadorIgual !== 'symbol') {
     // Detiene una composición incompleta con un mensaje que no incluye lo recibido.
     throw new TypeError('Modelos de cuenta incompletos.');
   }
@@ -42,8 +47,10 @@ export function crearCuentaRepository({ usuarioModel, rolModel } = {}) { // El o
       fila = await usuarioModel.findOne({
         // Pide solo las columnas de usuarios que necesita el inicio de sesión.
         attributes: ['id_usuario', 'estado', 'password_hash'],
-        // Entrega el correo como valor de una opción, sin concatenarlo, normalizarlo ni filtrar por estado.
-        where: { correo },
+        // Compara la columna correo con un marcador constante; nunca se incluye aquí el valor recibido ni se filtra por estado.
+        where: { correo: { [operadorIgual]: sequelize.literal('$correo') } },
+        // Entrega el correo aparte, sin normalizarlo, para que mysql2 lo envíe como parámetro de una sentencia preparada.
+        bind: { correo },
         // Une con roles para obtener el nombre del rol en la misma lectura.
         include: [{
           // Indica el modelo asociado que representa la tabla roles.
@@ -59,7 +66,7 @@ export function crearCuentaRepository({ usuarioModel, rolModel } = {}) { // El o
         raw: true,
         // Agrupa las columnas unidas dentro de la propiedad rol.
         nest: true,
-        // Impide que esta consulta, que contiene el correo, se escriba en el registro de Sequelize.
+        // Impide que Sequelize escriba en su registro esta consulta o su parámetro, que es un dato personal.
         logging: false
       });
     } catch { // No captura el objeto del error para que no pueda adjuntarse ni registrarse.

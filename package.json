@@ -12,6 +12,7 @@
     "dependencies.mysql2": "Controlador de MySQL previsto para el acceso a datos con Sequelize; ningun codigo de src lo importa ni se conecta. Las pruebas lo cargan mediante Sequelize con la conexion sustituida. Su dependencia par @types/node solo aporta declaraciones de tipos.",
     "devDependencies": "Autorizadas SOLO para desarrollo y pruebas controladas; NO aprobadas para produccion.",
     "devDependencies.sequelize": "ORM usado por las pruebas sin base de datos (TSK-045). Depende de dottie, marcado como obsoleto en npm; su aceptacion es temporal.",
+    "devDependencies.express": "Framework HTTP (TSK-053), autorizado solo para desarrollo local controlado. Ningun codigo de src lo importa: se inyecta, y no existe arranque que escuche en un puerto.",
     "overrides": "Sustituciones forzadas de dependencias transitivas; requieren aprobacion y revision al cambiar de version.",
     "overrides.sequelize.uuid": "Fuerza uuid 11.1.1 bajo sequelize para evitar GHSA-w5hq-g745-h8pq. Queda FUERA del rango ^8.3.2 que sequelize declara; aceptacion temporal, NO aprobada para produccion."
   },
@@ -28,6 +29,7 @@
     "mysql2": "3.24.6"
   },
   "devDependencies": {
+    "express": "5.3.0",
     "sequelize": "6.37.8"
   },
   "overrides": {

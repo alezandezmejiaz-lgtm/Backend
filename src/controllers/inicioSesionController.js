@@ -3,7 +3,8 @@
 // ALCANCE DEL FILTRADO: solo gobierna el cuerpo que ESTE controlador escribe; no es una sanitización universal.
 // FRONTERA DE CONFIANZA: pasos previos, leerSolicitud, puedeEntregar, accesoService, res y next son código no verificado aquí.
 // Esas piezas pueden escribir respuestas, cabeceras o cookies por su cuenta, y next(error) deja status y cuerpo a otro manejador.
-// Usa la forma res.set, res.status y res.json de Express; Express no está instalado y esa compatibilidad no está verificada.
+// Usa la forma res.set, res.status y res.json de Express. TSK-053: Express 5.3.0, aprobado solo como dependencia de
+// desarrollo, se comprobó en memoria, sin servidor ni red; no está verificado con HTTP real.
 // FRONTERA ASÍNCRONA: leerSolicitud solo se acepta si devuelve un objeto literal con las propiedades de datos entrada y contexto;
 // puedeEntregar solo autoriza con true. Denegar no depende de poder manejar un rechazo: eso solo se hace con promesas nativas sin
 // alterar. No se invoca el then de otros objetos: un rechazo que ya guarden, o el de una subclase, promesa con constructor propio o
@@ -64,7 +65,8 @@ export function neutralizarPromesaNativa(valor) {
 }
 
 // Extrae entrada y contexto solo de un envoltorio de datos plano; devuelve null sin ejecutar getters ni trampas del envoltorio.
-function extraerLectura(lectura) {
+// TSK-053: se exporta para que la composición aplique esta misma validación antes de imponer el origen.
+export function extraerLectura(lectura) {
   // Identifica promesas y Proxy por su naturaleza interna, aunque se hayan alterado sus propiedades o su prototipo.
   if (types.isPromise(lectura) || types.isProxy(lectura)) return null;
   // Exige un objeto literal; tras descartar Proxy, consultar el prototipo no ejecuta código ajeno.
@@ -284,6 +286,37 @@ export function crearInicioSesionController({
     }
   }
 
+  // TSK-053. Parámetro res. Devuelve 'abierta', 'iniciada' o 'cerrada' según lo que todavía puede hacerse con ella.
+  // Una propiedad ausente no se considera cierre: solo un true explícito lo indica.
+  // DEPENDENCIA DE CONFIANZA: res y puedeEntregar deben describir la conexión. Si res no informa su estado y la guarda
+  // inyectada responde true, aquí se escribe. componerAplicacion añade la comprobación estricta que exige cada false.
+  function estadoDeEscritura(res) {
+    // Protege la lectura de las propiedades de la respuesta.
+    try {
+      // Destruida, terminada o sin socket utilizable: escribir no llegaría al cliente.
+      if (res.destroyed === true || res.writableEnded === true || res.socket?.destroyed === true) return 'cerrada';
+      // Con cabeceras enviadas y sin terminar no puede sustituirse la respuesta.
+      return res.headersSent === true ? 'iniciada' : 'abierta';
+    // No conserva el error de lectura.
+    } catch {
+      // Si no puede saberse, no escribe y trata de cerrar para no dejar al cliente esperando.
+      return 'iniciada';
+    }
+  }
+
+  // TSK-053. Parámetro res. Intenta cerrar una respuesta que no puede completarse; no devuelve valor ni lanza.
+  function cortar(res) {
+    // Protege el cierre, porque destroy puede faltar o fallar.
+    try {
+      // Cierra la conexión para que no quede colgada.
+      res.destroy();
+    // No conserva el error.
+    } catch {
+      // Deja constancia interna de que no pudo cerrarse.
+      avisar('envio_fallido');
+    }
+  }
+
   // Devuelve el manejador con la firma de petición, respuesta y continuación.
   return async function atenderInicioSesion(req, res, next) {
     // Marca la respuesta como no almacenable antes de iniciar cualquier trabajo.
@@ -302,14 +335,26 @@ export function crearInicioSesionController({
     const { resultado, datos, cancelacion } = await decidir(req, res);
     // Protege la revisión final y la escritura.
     try {
-      // Revisa la vigencia sin ningún await entre esta comprobación y la escritura.
-      const vigente = sigueVigente(req, res, cancelacion);
-      // Una respuesta no vigente se sustituye por indisponibilidad, sin datos y sea cual sea el resultado.
-      const { estado, cuerpo } = vigente ? prepararRespuesta(resultado, datos) : prepararRespuesta('no_disponible');
-      // Escribe el status de la política y el cuerpo filtrado.
-      res.status(estado).json(cuerpo);
-      // Avisa después de escribir, para no ejecutar el receptor entre la revisión y el envío.
-      if (!vigente) avisar('entrega_no_permitida');
+      // Consulta la guarda y la cancelación sin ningún await entre estas comprobaciones y la escritura.
+      const permitida = sigueVigente(req, res, cancelacion);
+      // Consulta en el mismo tramo síncrono si la respuesta admite escritura.
+      const escritura = estadoDeEscritura(res);
+      // TSK-053: los accesores de res leídos arriba pudieron cancelar; vuelve a mirar la marca privada, que no ejecuta código ajeno.
+      // LÍMITE: res.status y res.json son código de confianza y ya no se revisa nada después de llamarlos.
+      const vigente = permitida && !estaCancelada(cancelacion);
+      // Solo escribe en una respuesta abierta, también cuando la guarda deniega pero la conexión sigue válida.
+      if (escritura === 'abierta') {
+        // Una respuesta no vigente se sustituye por indisponibilidad, sin datos y sea cual sea el resultado.
+        const { estado, cuerpo } = vigente ? prepararRespuesta(resultado, datos) : prepararRespuesta('no_disponible');
+        // Escribe el status de la política y el cuerpo filtrado.
+        res.status(estado).json(cuerpo);
+      // Una respuesta a medio enviar se corta; una cerrada se deja intacta.
+      } else if (escritura === 'iniciada') {
+        // Intenta el cierre protegido sin escribir.
+        cortar(res);
+      }
+      // Avisa después de actuar, para no ejecutar el receptor entre la revisión y el envío.
+      if (!vigente || escritura !== 'abierta') avisar('entrega_no_permitida');
     } catch { // No conserva el error de escritura.
       // Registra la categoría del fallo.
       avisar('envio_fallido');

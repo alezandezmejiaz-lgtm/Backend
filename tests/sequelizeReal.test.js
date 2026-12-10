@@ -80,6 +80,8 @@ function montar({
   const sequelize = new Sequelize({ dialect: 'mysql', logging: false, ...opciones });
   // Guardará las sentencias SQL que Sequelize intente ejecutar.
   const sentencias = [];
+  // Guardará los parámetros que acompañen a cada sentencia preparada.
+  const enlazados = [];
   // Define el objeto que ocupa el lugar de una conexión MySQL.
   const conexion = {
     // Recibe la sentencia generada y la función con la que se devuelve el resultado.
@@ -89,6 +91,17 @@ function montar({
       // Responde de forma asíncrona, como haría un controlador, sin consultar nada.
       queueMicrotask(() => retorno(error, filas));
       // Ofrece el método que Sequelize invoca sobre el objeto devuelto por query.
+      return { setMaxListeners() {} };
+    },
+    // Recibe por separado el texto con marcadores, los parámetros y la función de retorno, como mysql2.execute.
+    execute(sql, parametros, retorno) {
+      // Registra la sentencia preparada en el mismo historial.
+      sentencias.push(sql);
+      // Registra los parámetros tal como los entregó Sequelize.
+      enlazados.push(parametros);
+      // Responde de forma asíncrona sin consultar nada.
+      queueMicrotask(() => retorno(error, filas));
+      // Ofrece el método que Sequelize invoca sobre el objeto devuelto por execute.
       return { setMaxListeners() {} };
     }
   };
@@ -101,7 +114,7 @@ function montar({
   // Construye el repositorio real con esos modelos.
   const repositorio = crearCuentaRepository(modelos);
   // Devuelve todo lo que las pruebas necesitan observar.
-  return { sequelize, modelos, sentencias, repositorio };
+  return { sequelize, modelos, sentencias, enlazados, repositorio };
 }
 
 // Construye una fila ficticia con los nombres de columna que Sequelize pide en la unión.
@@ -174,7 +187,7 @@ test('real: fragmentos del DDL derivado muestran tipos, nulos, valores por defec
 // Comprueba la consulta que genera el repositorio y su respuesta cuando no existe la cuenta.
 test('real: la consulta del repositorio usa LEFT JOIN, pide solo lo necesario y sin filas da null', async () => {
   // Monta una conexión que no devuelve filas.
-  const { repositorio, sentencias } = montar({ filas: [] });
+  const { repositorio, sentencias, enlazados } = montar({ filas: [] });
   // Espera la búsqueda y comprueba que la ausencia de cuenta se entregue como null.
   assert.equal(await repositorio.buscarCuentaPorCorreo('persona.sintetica@example.test'), null);
   // Comprueba que la búsqueda generara una única sentencia.
@@ -185,18 +198,33 @@ test('real: la consulta del repositorio usa LEFT JOIN, pide solo lo necesario y 
   assert.match(sentencias[0], /`Usuario`\.`password_hash`/);
   // Comprueba la minimización de datos: no pide datos personales innecesarios.
   assert.equal(/nombre_completo|telefono|fecha_nacimiento/.test(sentencias[0]), false);
-  // Comprueba que filtre solo por correo; la sentencia termina ahí porque Sequelize omite LIMIT en una columna única.
-  assert.match(sentencias[0], /WHERE `Usuario`\.`correo` = 'persona\.sintetica@example\.test';$/);
+  // Comprueba que filtre solo por correo con un marcador; LIMIT 1 aparece porque el criterio ya no es un valor primitivo.
+  assert.match(sentencias[0], /WHERE `Usuario`\.`correo` = \? LIMIT 1;$/);
+  // Comprueba que el correo viaje como único parámetro.
+  assert.deepStrictEqual(enlazados, [['persona.sintetica@example.test']]);
 });
 
-// Comprueba que el valor recibido se escape dentro del literal SQL; no se usan parámetros enlazados.
-test('real: el correo se escapa dentro del literal', async () => {
-  // Monta una conexión sin filas.
-  const { repositorio, sentencias } = montar();
-  // Busca un texto ficticio con comillas y barra invertida que intentaría romper el literal.
-  await repositorio.buscarCuentaPorCorreo("a' OR '1'='1\\");
-  // Comprueba que las comillas y la barra queden escapadas, mostrando la sentencia si no ocurre.
-  assert.ok(sentencias[0].endsWith("`correo` = 'a\\' OR \\'1\\'=\\'1\\\\';"), sentencias[0]);
+// Comprueba la separación entre SQL y valor que Sequelize entrega al controlador; no ejecuta MySQL ni activa ningún sql_mode.
+test('real: comillas, barras y marcadores van como parámetro y no alteran el texto SQL', async () => {
+  // Monta una conexión sin filas y una referencia con un correo corriente.
+  const { repositorio, sentencias, enlazados } = montar();
+  // Genera la sentencia de referencia.
+  await repositorio.buscarCuentaPorCorreo('referencia@example.test');
+  // Reúne valores que afectarían a un literal escapado, con o sin NO_BACKSLASH_ESCAPES, o a la sustitución de marcadores.
+  const valores = ["a' OR '1'='1\\", "\\' OR 1=1 -- ", "a'';--@example.test", '"@example.test', '$correo', '$1$$?:correo', ''];
+  // Recorre cada valor.
+  for (const valor of valores) {
+    // Ejecuta la búsqueda con el valor ficticio.
+    await repositorio.buscarCuentaPorCorreo(valor);
+    // El texto SQL es idéntico al de referencia: no depende del valor ni de cómo el servidor interprete las barras.
+    assert.equal(sentencias.at(-1), sentencias[0]);
+    // El valor llega sin escapes ni cambios como único parámetro.
+    assert.deepStrictEqual(enlazados.at(-1), [valor]);
+  }
+  // La sentencia contiene exactamente un marcador posicional.
+  assert.equal(sentencias[0].split('?').length, 2);
+  // Todas las búsquedas usaron la vía preparada, que es la única que registra parámetros.
+  assert.equal(enlazados.length, sentencias.length);
 });
 
 // Comprueba la conversión de una fila con rol y la respuesta ante una fila sin rol.

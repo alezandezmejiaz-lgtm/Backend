@@ -10,7 +10,9 @@ import argon2 from 'argon2';
 export const PARAMETROS_ARGON2ID = Object.freeze({ type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1, hashLength: 32 });
 
 // Única forma admitida: versión 19, esos costes, sal de 16 bytes y resumen de 32 bytes en Base64 sin relleno.
-const HASH_ADMITIDO = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/;
+// Se exporta para que el registro rechace antes de guardar lo que el inicio de sesión no podría verificar.
+// ^ y $ sin la bandera m exigen el texto completo: en JavaScript $ no admite un salto de línea final.
+export const HASH_ADMITIDO = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/;
 
 // Indica si la contraseña puede pasar a UTF-8 sin que ningún carácter se sustituya.
 function esContrasenaCodificable(contrasena) {
