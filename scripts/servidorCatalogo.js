@@ -1,0 +1,148 @@
+// API local de laboratorio sobre MySQL: catalogo publico (excepcion #355) y panel administrativo autenticado.
+// Solo escucha en el bucle local; no es apta para produccion.
+// Express, instalado para desarrollo.
+import express from 'express';
+// Controlador MySQL.
+import mysql2 from 'mysql2';
+// ORM y operadores.
+import { Sequelize, DataTypes, Op } from 'sequelize';
+// Resuelve la carpeta de fotografias.
+import { fileURLToPath } from 'node:url';
+// Lectura de la clave sin mostrarla.
+import { leerContrasenaOculta } from '../src/utils/entradaOculta.js';
+// Opciones de conexion ya revisadas.
+import { opcionesSequelize } from '../src/utils/verificacionLecturaMysql.js';
+// Almacen local de fotografias.
+import { crearAlmacenImagenes } from '../src/utils/almacenImagenes.js';
+// Modelos.
+import { definirModelosCatalogo } from '../src/models/catalogoModels.js';
+// Modelos de cuenta y rol.
+import { definirModelosCuenta } from '../src/models/index.js';
+// Modelo de movimientos.
+import { definirMovimientoInventarioModel } from '../src/models/movimientoInventarioModel.js';
+// Modelo de auditoria.
+import { definirAuditoriaModel } from '../src/models/auditoriaModel.js';
+// Repositorios.
+import { crearCatalogoRepository } from '../src/repositories/catalogoRepository.js';
+// Existencias reales.
+import { crearExistenciasRepository } from '../src/repositories/existenciasRepository.js';
+// Altas transaccionales.
+import { crearDatosPruebaRepository } from '../src/repositories/datosPruebaRepository.js';
+// Listados del panel.
+import { crearAdministracionRepository } from '../src/repositories/administracionRepository.js';
+// Cuenta por correo.
+import { crearCuentaRepository } from '../src/repositories/cuentaRepository.js';
+// Identidad por identificador.
+import { crearIdentidadRepository } from '../src/repositories/identidadRepository.js';
+// Alta de cuentas Usuario.
+import { crearRegistroRepository } from '../src/repositories/registroRepository.js';
+// Permisos del rol.
+import { crearPermisoRepository } from '../src/repositories/permisoRepository.js';
+// Servicio de catalogo.
+import { crearCatalogoService } from '../src/services/catalogoService.js';
+// Catalogo con existencias.
+import { crearCatalogoExistenciasService } from '../src/services/catalogoExistenciasService.js';
+// Composicion de la aplicacion.
+import { componerServidorLocal } from '../src/config/composicionAdministracion.js';
+
+// Escritura sincrona del registro de arranque.
+import { appendFileSync, mkdirSync } from 'node:fs';
+
+// Carpeta local de evidencias, fuera de los repositorios.
+const CARPETA_LOG = fileURLToPath(new URL('../../.evidencias/TSK-077', import.meta.url));
+// Crea la carpeta si falta.
+mkdirSync(CARPETA_LOG, { recursive: true });
+// Anota cada paso del arranque; nunca recibe claves ni datos personales.
+const anotar = (texto) => appendFileSync(`${CARPETA_LOG}/arranque.log`, `${new Date().toISOString()} ${texto}\n`);
+// Registra el codigo de cualquier fallo no controlado antes de salir.
+process.on('uncaughtExceptionMonitor', (error) => anotar(`fallo: ${error?.original?.code ?? error?.codigo ?? error?.name} ${error?.original?.sqlMessage ?? ''}`));
+// Deja constancia del inicio.
+anotar('inicio: esperando clave');
+
+// Cuenta dedicada con SELECT e INSERT minimos; nunca root.
+const USUARIO = 'currinchero_demo';
+// Pide la clave sin eco.
+const password = await leerContrasenaOculta({ entrada: process.stdin, salida: process.stdout, mensaje: `Clave MySQL de ${USUARIO}: ` });
+// La clave se recibio; no se guarda su valor.
+anotar('clave recibida');
+// Crea la conexion sin sincronizar ni migrar.
+const sequelize = new Sequelize({ ...opcionesSequelize({ password, controlador: mysql2 }), username: USUARIO });
+// Comprueba el acceso antes de abrir el puerto.
+try {
+  // Abre y valida una conexion.
+  await sequelize.authenticate();
+} catch (error) {
+  // Anota solo el codigo tecnico.
+  anotar(`conexion rechazada: ${error?.original?.code ?? error?.name}`);
+  // Informa sin detalles.
+  console.log('No se pudo conectar con MySQL. No se abre el puerto.');
+  // Termina con error.
+  process.exit(1);
+}
+// La conexion con la base fue aceptada.
+anotar('conexion aceptada');
+// Anota el codigo de cualquier consulta fallida para poder diagnosticarla.
+const consultar = sequelize.query.bind(sequelize);
+// Envuelve las consultas sin cambiar su resultado.
+sequelize.query = (...argumentos) => consultar(...argumentos).catch((error) => {
+  // Codigo tecnico de MySQL.
+  const codigo = error?.original?.code ?? error?.name ?? 'error';
+  // El mensaje solo se guarda en errores de permisos o de estructura, que no contienen datos personales.
+  anotar(`consulta fallida: ${codigo} ${/DENIED|BAD_FIELD|NO_DEFAULT|NO_SUCH/.test(codigo) ? error.original.sqlMessage : ''}`);
+  // Propaga el error original.
+  throw error;
+});
+// Evidencia de la base conectada: nombre real y cuentas por rol, sin datos personales.
+try {
+  // Pregunta el nombre de la base activa.
+  const [base] = await sequelize.query('SELECT DATABASE() AS nombre', { type: 'SELECT', logging: false });
+  // Cuenta usuarios por identificador de rol usando solo columnas autorizadas.
+  const porRol = await sequelize.query('SELECT id_rol, COUNT(id_usuario) AS cuentas FROM usuarios GROUP BY id_rol ORDER BY id_rol', { type: 'SELECT', logging: false });
+  // Guarda la misma evidencia en el registro.
+  anotar(`base ${base.nombre} | cuentas por rol ${porRol.map((f) => `${f.id_rol}=${f.cuentas}`).join(', ')}`);
+  // Muestra el resultado en la terminal del propietario.
+  console.log(`Base conectada: ${base.nombre} | cuentas por rol: ${porRol.map((f) => `${f.id_rol}=${f.cuentas}`).join(', ')}`);
+} catch (error) {
+  // Informa solo el codigo tecnico y continua el arranque.
+  console.log(`No se pudo leer la evidencia de la base (${error?.original?.code ?? error?.name ?? 'error'}).`);
+}
+
+// Modelos del catalogo.
+const modelos = definirModelosCatalogo({ sequelize, DataTypes });
+// Modelos de cuenta.
+const cuentas = definirModelosCuenta({ sequelize, DataTypes });
+// Catalogo publico con limite de filas y busqueda enlazada.
+const catalogoRepository = crearCatalogoRepository({ ...modelos, limiteFilas: 100, politicaDisponibilidad: () => true, crearLiteral: Sequelize.literal, operadorY: Op.and });
+// Une catalogo y existencias reales.
+const catalogoService = crearCatalogoExistenciasService({ catalogoService: crearCatalogoService({ catalogoRepository }), existenciasRepository: crearExistenciasRepository({ inventarioModel: modelos.inventarioModel }) });
+// Agrupa los repositorios que usa el panel.
+const repositorios = {
+  // Altas y auditoria.
+  altas: crearDatosPruebaRepository({ ...modelos, movimientoModel: definirMovimientoInventarioModel(sequelize, DataTypes), auditoriaModel: definirAuditoriaModel(sequelize, DataTypes) }),
+  // Listados.
+  listados: crearAdministracionRepository(modelos),
+  // Autenticacion.
+  cuentas: crearCuentaRepository(cuentas),
+  // Registro publico de cuentas Usuario.
+  registro: crearRegistroRepository(cuentas),
+  // Identidad vigente.
+  identidades: crearIdentidadRepository(cuentas),
+  // Permisos.
+  permisos: crearPermisoRepository({ sequelize }),
+};
+// Compone la aplicacion.
+const app = await componerServidorLocal({ express, repositorios, catalogoService, enTransaccion: (trabajo) => sequelize.transaction(trabajo), almacen: crearAlmacenImagenes(fileURLToPath(new URL('../uploads/productos', import.meta.url))) });
+// Escucha exclusivamente en el bucle local.
+app.listen(3001, '127.0.0.1', (error) => {
+  // Puerto ocupado u otro fallo de escucha.
+  if (error) {
+    // Avisa sin afirmar que la API esta activa.
+    console.log('No se pudo abrir el puerto 3001: cierre el otro servidor.');
+    // Termina con error.
+    process.exit(1);
+  }
+  // Anota que la API quedo activa.
+  anotar('escuchando 3001');
+  // Confirma la escucha local.
+  console.log('API con MySQL en http://127.0.0.1:3001');
+});
