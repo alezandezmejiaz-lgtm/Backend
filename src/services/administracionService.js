@@ -111,6 +111,30 @@ export function crearAdministracionService({ altas, listados, enTransaccion, alm
       productos: productos.map((p) => ({ id: String(p.id_producto), idCategoria: String(p.id_categoria), categoria: p.categoria.nombre, nombre: p.nombre, precio: Number(p.precio), activo: Boolean(p.activo), stock: p.inventario?.stock_actual ?? 0, minimo: p.inventario?.stock_minimo ?? 0 })),
     };
   }
-  // Expone las tres operaciones.
-  return Object.freeze({ crearCategoria, crearProducto, consultar });
+  // Activa o desactiva un producto existente en nombre del Administrador autenticado (RF-127).
+  async function cambiarEstadoProducto(id, entrada, idUsuario) {
+    // Rechaza identificadores no numericos y estados que no sean exactamente verdadero o falso.
+    if (!/^[1-9][0-9]{0,17}$/.test(id) || typeof entrada?.activo !== 'boolean') throw new ErrorAdministracion(400, 'entrada_invalida');
+    // Toma el estado solicitado una vez validado su tipo.
+    const { activo } = entrada;
+    // Agrupa lectura, actualizacion y auditoria para que se apliquen juntas o no se aplique ninguna.
+    return enTransaccion(async (t) => {
+      // Consulta el estado actual del producto dentro de la misma transaccion.
+      const producto = await listados.buscarEstadoProducto(id, t);
+      // Informa que no existe un producto con ese identificador.
+      if (!producto) throw new ErrorAdministracion(404, 'no_encontrado');
+      // Repetir la misma orden no escribe ni audita de nuevo (operacion idempotente).
+      if (Boolean(producto.activo) === activo) return { id, activo };
+      // Fecha unica para el producto y su registro de auditoria.
+      const fecha = ahora();
+      // Guarda el nuevo estado sin eliminar el producto ni sus movimientos.
+      await listados.cambiarEstadoProducto(id, activo, fecha, t);
+      // Registra quien cambio el estado, sobre que producto y cuando.
+      await altas.crearAuditoria({ id_usuario: idUsuario, accion: activo ? 'activar_producto' : 'desactivar_producto', entidad: 'productos', id_registro: id, fecha, detalle: { activo }, created_at: fecha }, t);
+      // Devuelve el estado resultante para que la interfaz lo confirme.
+      return { id, activo };
+    });
+  }
+  // Expone las operaciones administrativas disponibles sin permitir que se reemplacen.
+  return Object.freeze({ crearCategoria, crearProducto, consultar, cambiarEstadoProducto });
 }
