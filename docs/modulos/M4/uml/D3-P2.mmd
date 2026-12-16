@@ -1,0 +1,51 @@
+sequenceDiagram
+ actor A as Administrador
+ participant R as routes y middleware RBAC
+ participant C as controllers
+ participant S as services
+ participant P as repositories
+ participant M as models
+ participant DB as MySQL
+ Note over S,DB: Continuación de D3-P1, rama Pendiente y guardas válidas: misma transacción, con pedido e inventarios bloqueados
+ S->>P: Descontar stock por producto
+ P->>M: Operar
+ M->>DB: UPDATE inventarios SET stock_actual=stock_actual-c WHERE id_producto=p AND stock_actual>=c
+ DB-->>M: Filas afectadas
+ M-->>P: Filas afectadas
+ P-->>S: Filas afectadas
+ alt Una fila por producto
+ S->>P: Transición condicionada
+ P->>M: Operar
+ M->>DB: UPDATE pedidos SET estado='confirmado' WHERE id_pedido=:id AND estado='pendiente'
+ DB-->>M: Filas afectadas
+ M-->>P: Filas afectadas
+ P-->>S: Filas afectadas
+ alt Una fila
+ S->>P: Registrar movimiento e historial
+ P->>M: Persistir
+ M->>DB: Insertar movimientos_inventario tipo venta negativo con referencia pedido e id_usuario
+ M->>DB: Insertar historial_estados_pedido estado_anterior='pendiente' y estado_nuevo='confirmado' y auditorias
+ M->>DB: COMMIT
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Confirmado
+ else Cero filas
+ S->>P: Estado ya no pendiente y rollback
+ P->>M: Revertir
+ M->>DB: ROLLBACK
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Resultado controlado
+ end
+ else Stock insuficiente
+ S->>P: Rollback
+ P->>M: Revertir
+ M->>DB: ROLLBACK
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Stock insuficiente
+ end
+ Note over S,DB: Ante error 1213 o 1205 la transacción completa se repite desde D3-P1 (máximo de 3 intentos totales, pendiente de ratificar en 4.1.3)
+ S-->>C: Resultado controlado
+ C-->>R: Respuesta
+ R-->>A: Respuesta

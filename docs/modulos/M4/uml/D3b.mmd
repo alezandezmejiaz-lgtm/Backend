@@ -1,0 +1,64 @@
+sequenceDiagram
+ actor A as Administrador
+ participant R as routes y middleware RBAC
+ participant C as controllers
+ participant S as services
+ participant P as repositories
+ participant M as models
+ participant DB as MySQL
+ A->>R: Registrar entrega
+ R->>C: Autorizada
+ C->>S: Entregar
+ S->>P: Iniciar y bloquear pedido y pago
+ P->>M: Operar
+ M->>DB: BEGIN y SELECT pedido y pago FOR UPDATE
+ DB-->>M: Datos
+ M-->>P: Datos
+ P-->>S: Datos
+ S->>S: Comprobar preparado horario identidad y edad. Si el pago es efectivo pendiente comprobar el importe completo
+ alt Identidad o edad no verificadas
+ S->>P: Registrar incidencia sin entregar
+ P->>M: Persistir
+ M->>DB: Insertar historial_estados_pedido preparado a preparado con motivo y auditorias
+ M->>DB: COMMIT
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Reintento autorizado o cancelación D3c
+ else Datos válidos y (efectivo pendiente por el total o pago ya confirmado)
+ S->>P: Transición condicionada
+ P->>M: Operar
+ M->>DB: UPDATE pedidos SET estado='entregado' WHERE id_pedido=:id AND estado='preparado'
+ DB-->>M: Filas afectadas
+ M-->>P: Filas afectadas
+ P-->>S: Filas afectadas
+ alt Una fila
+ S->>P: Confirmar pago completo y registrar venta sin mover inventario
+ P->>M: Persistir
+ M->>DB: UPDATE pagos SET estado='confirmado' y fecha_pago e id_verificador solo si es efectivo pendiente por monto completo
+ M->>DB: Conservar pagos.id_pedido e id_venta NULL
+ M->>DB: Insertar ventas con id_pedido único y venta_detalles con precios históricos
+ M->>DB: Insertar historial_estados_pedido preparado a entregado y auditorias
+ M->>DB: COMMIT
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Entregado
+ else Cero filas
+ S->>P: Rollback y resultado controlado
+ P->>M: Revertir
+ M->>DB: ROLLBACK
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Sin entrega
+ end
+ else Otra validación o escritura falla
+ S->>P: Rollback
+ P->>M: Revertir
+ M->>DB: ROLLBACK
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Sin entrega
+ end
+ Note over S: Sin abonos. El efectivo nunca pasa por en_verificacion
+ S-->>C: Resultado
+ C-->>R: Respuesta
+ R-->>A: Resultado

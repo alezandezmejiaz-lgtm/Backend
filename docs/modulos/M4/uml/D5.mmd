@@ -1,0 +1,13 @@
+stateDiagram-v2
+ [*] --> pendiente: registro
+ pendiente --> confirmado: efectivo completo en entrega con fecha_pago e id_verificador
+ pendiente --> en_verificacion: solo banca móvil con comprobante
+ en_verificacion --> confirmado: verificación administrativa favorable
+ en_verificacion --> rechazado: verificación desfavorable
+ pendiente --> rechazado: cancelación coordinada en misma transacción con motivo en auditorias y decisión del propietario pendiente
+ confirmado --> [*]: devolución manual si se cancela el pedido
+ rechazado --> [*]
+ note right of pendiente
+ Efectivo nunca pasa por en_verificacion
+ No se admiten abonos
+ end note

@@ -1,0 +1,46 @@
+sequenceDiagram
+ actor U as Usuario
+ participant F as Frontend
+ participant R as routes y middleware
+ participant C as controllers
+ participant S as services
+ participant P as repositories
+ participant M as models
+ participant DB as MySQL
+ U->>F: Comprar con clave y observaciones opcionales
+ F->>R: Solicitud
+ R->>R: Autenticación y RBAC
+ R->>C: Validada
+ C->>S: Registrar
+ S->>P: Consultar productos y configuración
+ P->>M: Leer
+ M->>DB: Consultar precios y stock sin reservar
+ DB-->>M: Datos
+ M-->>P: Datos
+ P-->>S: Datos
+ S->>S: Validar edad, teléfono, horario y total decimal
+ S->>S: codigo = HMAC de usuario y clave truncado a máximo 40 caracteres
+ S->>P: Transacción de registro
+ P->>M: Insertar
+ M->>DB: pedidos retiro e id_direccion NULL
+ M->>DB: pedido_detalles con precio_unitario histórico
+ M->>DB: pagos efectivo pendiente por total
+ M->>DB: historial null a pendiente con id_usuario y auditorias
+ alt Escritura correcta
+ M->>DB: Commit
+ DB-->>M: Confirmado
+ else ER_DUP_ENTRY
+ M->>DB: Rollback
+ M->>DB: Consultar codigo fuera de transacción fallida
+ DB-->>M: Resultado
+ else Otra falla
+ M->>DB: Rollback
+ DB-->>M: Error
+ end
+ M-->>P: Resultado
+ P-->>S: Resultado
+ S->>S: Duplicado: comparar titular y contenido canónico
+ S-->>C: Acuse o rechazo genérico
+ C-->>R: Respuesta
+ R-->>F: Respuesta
+ F-->>U: Resultado

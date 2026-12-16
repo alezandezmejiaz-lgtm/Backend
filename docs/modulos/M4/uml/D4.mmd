@@ -1,0 +1,13 @@
+stateDiagram-v2
+ [*] --> pendiente: registro
+ pendiente --> confirmado: pago aplicable y stock descontado antes del cobro efectivo
+ confirmado --> en_preparacion: autorizado
+ en_preparacion --> preparado: preparación terminada
+ preparado --> preparado: incidencia documental auditada
+ preparado --> entregado: identidad edad horario y pago completo
+ pendiente --> cancelado: cancelación autorizada sin reposición
+ confirmado --> cancelado: reversión única si hay descuento no revertido
+ en_preparacion --> cancelado: reversión única si hay descuento no revertido
+ preparado --> cancelado: reversión única si hay descuento no revertido
+ entregado --> [*]
+ cancelado --> [*]

@@ -1,0 +1,70 @@
+sequenceDiagram
+ actor A as Administrador autorizado
+ participant R as routes y middleware RBAC
+ participant C as controllers
+ participant S as services
+ participant P as repositories
+ participant M as models
+ participant DB as MySQL
+ A->>R: Cancelar
+ R->>C: Autorizada
+ C->>S: Cancelar
+ S->>P: Iniciar y bloquear pedido y pago
+ P->>M: Operar
+ M->>DB: BEGIN y SELECT pedido y pago FOR UPDATE
+ DB-->>M: Estado y pago
+ M-->>P: Datos
+ P-->>S: Datos
+ alt Autorizado y estado previo pendiente o confirmado o en_preparacion o preparado
+ S->>P: Transición condicionada al estado previo leído
+ P->>M: Operar
+ M->>DB: UPDATE pedidos SET estado='cancelado' WHERE id_pedido=:id AND estado=:estado_previo
+ DB-->>M: Filas afectadas
+ M-->>P: Filas afectadas
+ P-->>S: Filas afectadas
+ alt Una fila
+ S->>P: Consultar descuentos no revertidos
+ P->>M: Consultar
+ M->>DB: Consultar movimientos_inventario venta sin reversion correspondiente por pedido y producto
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Resultado
+ opt Existe descuento no revertido
+ S->>P: Restituir una sola vez
+ P->>M: Persistir
+ M->>DB: Bloquear inventarios por id_producto ascendente, luego actualizar inventarios e insertar reversion positiva con referencia_tipo='pedido' y referencia_id e id_usuario
+ end
+ opt Pago pendiente y convención aprobada
+ S->>P: Coordinar rechazo del pago
+ P->>M: Persistir
+ M->>DB: UPDATE pagos SET estado='rechazado' WHERE id_pago=:id_pago AND estado='pendiente' y comprobar filas afectadas, cero filas según 4.1.3
+ M->>DB: Insertar motivo en auditorias
+ end
+ Note over S: Pendiente a rechazado al cancelar es decisión del propietario pendiente. En verificación solo banca móvil. Devolución de pago confirmado manual
+ S->>P: Registrar cancelación
+ P->>M: Persistir
+ M->>DB: Insertar historial_estados_pedido desde estado previo a cancelado y auditorias
+ M->>DB: COMMIT
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Cancelado
+ else Cero filas
+ S->>P: Rollback y resultado controlado
+ P->>M: Revertir
+ M->>DB: ROLLBACK
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Sin cambios
+ end
+ else Repetida o estado no autorizado
+ S->>P: Rollback sin segunda reversión
+ P->>M: Revertir
+ M->>DB: ROLLBACK
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Resultado controlado
+ end
+ Note over S,DB: Cualquier fallo de escritura revierte la transacción completa
+ S-->>C: Resultado
+ C-->>R: Respuesta
+ R-->>A: Resultado

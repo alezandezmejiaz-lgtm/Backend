@@ -1,0 +1,54 @@
+sequenceDiagram
+ actor A as Administrador
+ participant R as routes y middleware RBAC
+ participant C as controllers
+ participant S as services
+ participant P as repositories
+ participant M as models
+ participant DB as MySQL
+ A->>R: Solicitar confirmación
+ R->>C: Autorizada
+ C->>S: Confirmar
+ loop Primer intento y reintentos solo tras 1213 o 1205 hasta 3 intentos totales
+ S->>P: Iniciar transacción y bloquear pedido
+ P->>M: Operar
+ M->>DB: BEGIN y SELECT pedido FOR UPDATE
+ DB-->>M: Estado y pago
+ M-->>P: Datos
+ P-->>S: Datos
+ alt Estado confirmado
+ S->>P: Cerrar transacción sin cambios
+ P->>M: Operar
+ M->>DB: ROLLBACK
+ DB-->>M: Cerrada
+ M-->>P: Cerrada
+ P-->>S: Éxito idempotente sin descuento ni movimiento ni historial
+ else Pendiente y guardas válidas
+ Note over S: Retiro y efectivo pendiente permitido. Stock descontado antes del cobro. Banca móvil confirmado o guarda a definir en 4.1.3. Efectivo nunca en verificación
+ S->>P: Leer horario y detalles agrupados por producto
+ P->>M: Consultar
+ M->>DB: Leer configuracion_negocio y pedido_detalles
+ DB-->>M: Datos
+ M-->>P: Datos
+ P-->>S: Datos
+ S->>S: Validar horario y productos
+ S->>P: Bloquear inventarios por id_producto ascendente
+ P->>M: Bloquear
+ M->>DB: SELECT inventarios FOR UPDATE ordenado
+ DB-->>M: Inventarios
+ M-->>P: Inventarios
+ P-->>S: Inventarios
+ Note over S,DB: Continúa en D3-P2: descuento de stock, transición de estado y resultados (rama Pendiente y guardas válidas, con pedido e inventarios ya bloqueados)
+ else Cancelado o entregado u otro estado o guarda inválida
+ S->>P: Rollback sin cambios
+ P->>M: Revertir
+ M->>DB: ROLLBACK
+ DB-->>M: Resultado
+ M-->>P: Resultado
+ P-->>S: Rechazo controlado
+ end
+ Note over S,DB: Ante error 1213 o 1205 cerrar o revertir la transacción completa. Solo entonces reintentar si quedan intentos y releer estado. Agotado resultado 503 orientativo. Cualquier otro error sin reintento. Tras éxito o rechazo salir del loop. El máximo de 3 intentos totales está pendiente de ratificar en 4.1.3
+ end
+ S-->>C: Resultado controlado
+ C-->>R: Respuesta
+ R-->>A: Respuesta

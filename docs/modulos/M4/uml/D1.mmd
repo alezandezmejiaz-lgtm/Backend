@@ -1,0 +1,11 @@
+flowchart TD
+ A["Flujo oficial 16.9.11"] --> B["Retiro y efectivo: registro sin reserva D2"]
+ B --> C["Confirmación con guardas de pago y descuento D3"]
+ C -->|"Falla"| P["Rollback: pedido pendiente"]
+ C -->|"Éxito"| D["Preparación y entrega D3b"]
+ D -->|"Identidad o edad no verificadas"| I["Incidencia en historial y auditoría"]
+ I -->|"Reintento autorizado"| D
+ I -->|"Sin reintento"| X["Cancelación D3c"]
+ B --> X
+ C --> X
+ D -->|"Entrega exitosa"| N["Notificación persistida y push independiente"]
