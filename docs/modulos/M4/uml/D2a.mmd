@@ -1,0 +1,66 @@
+sequenceDiagram
+ actor U as Usuario
+ participant F as Frontend
+ participant R as routes y middleware
+ participant C as controllers
+ participant S as services
+ participant P as repositories
+ participant M as models
+ participant DB as MySQL
+ U->>F: Solicitar cotización de retiro
+ F->>R: POST /api/cotizaciones con modalidad y detalles
+ R->>R: Autenticar y autorizar Usuario activo
+ Note over R: Sin sesión válida 401 sesion_no_valida. Sin permiso 403 sin_permiso. Exceso de solicitudes 429 demasiados_intentos
+ R->>C: Solicitud autorizada
+ C->>S: Validar estructura cantidades y líneas
+ S->>S: Comprobar que la vigencia está configurada
+ opt Llega cotizacion_anterior (propuesta DP-41)
+  S->>S: Verificar dos partes firma y titular aceptando caducada
+  S->>P: Buscar pedido por codigo derivado de la anterior
+  P->>M: Consultar codigo
+  M->>DB: Leer pedido por codigo sin bloqueo
+  DB-->>M: Resultado
+  M-->>P: Resultado
+  P-->>S: Resultado
+ end
+ alt Vigencia no configurada
+  S-->>C: 503 no_disponible
+ else Entrada inválida
+  S-->>C: 400 entrada_invalida
+ else Cotización anterior inválida (propuesta DP-41)
+  S-->>C: 422 cotizacion_invalida
+ else Pedido ya existente para la anterior (propuesta DP-41)
+  S-->>C: 200 pedido_existente sin cotización nueva
+ else Entrada válida
+  S->>P: Consultar productos categorías y precios
+  P->>M: Lectura sin bloqueo
+  M->>DB: Consultar productos y categorías
+  DB-->>M: Datos
+  M-->>P: Datos
+  P-->>S: Datos
+  alt Producto o categoría no disponible
+   S-->>C: 409 producto_no_disponible
+  else Productos disponibles
+   S->>S: Calcular subtotal costo de entrega y total en centavos
+   alt Total no válido
+    S-->>C: 422 total_no_valido
+   else Total válido
+    alt Misma compra que la cotización anterior (propuesta DP-41)
+     S->>S: Heredar id_cotizacion de la anterior y recalcular precios
+    else Compra nueva
+     S->>S: Generar id_cotizacion nuevo
+    end
+    S->>S: Fijar vigencia configurable con tope
+    S->>S: Firmar carga con HMAC en token de dos partes
+    S-->>C: 200 cotizacion con token total vigente_hasta hora_servidor identidad_compra y cambios_de_precio
+   end
+  end
+ end
+ Note over S: 400 entrada_invalida con lista cerrada de campos. Todo campo desconocido se rechaza
+ Note over S: Vigencia configurable. 10 minutos PROVISIONAL solo para pruebas
+ Note over S: Token sin persistencia. No escribe en base de datos ni reserva stock
+ Note over S: La cotización no garantiza disponibilidad ni habilita registrar fuera de horario
+ Note over C,F: Respuesta no almacenable. No incluir el token en URL ni registros
+ C-->>R: Respuesta
+ R-->>F: Respuesta
+ F-->>U: Mostrar precios vigencia y resultado

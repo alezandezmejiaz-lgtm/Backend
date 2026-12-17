@@ -1,0 +1,62 @@
+sequenceDiagram
+ actor U as Usuario
+ participant F as Frontend
+ participant R as routes y middleware
+ participant C as controllers
+ participant S as services
+ participant P as repositories
+ participant M as models
+ participant DB as MySQL
+ U->>F: Confirmar retiro y efectivo con cotización y observaciones opcionales
+ F->>R: POST /api/pedidos con cotizacion y total_cotizado
+ R->>R: Autenticar y autorizar Usuario activo
+ R->>C: Solicitud autorizada
+ C->>S: Validar estructura y registrar
+ S->>S: Verificar dos partes y firma HMAC del token
+ S->>S: Verificar versión finalidad titular y coherencia
+ alt Token inválido
+  S-->>C: 422 cotizacion_invalida
+ else Token válido
+  S->>S: Comparar total_cotizado con total firmado
+  alt Total distinto del firmado
+   S-->>C: 409 precio_cambiado
+  else Total aceptado
+   S->>S: Derivar codigo con HMAC de usuario e id_cotizacion
+   S->>P: Buscar pedido por codigo antes de comprobar caducidad
+   P->>M: Consultar codigo
+   M->>DB: Leer pedido por codigo
+   DB-->>M: Resultado
+   M-->>P: Resultado
+   P-->>S: Resultado
+   alt Pedido existente
+    S->>S: Comparar titular y contenido canónico sin precios
+    S-->>C: 200 pedido existente o 409 conflicto_idempotencia
+   else Pedido inexistente
+    S->>S: Comprobar vigencia con reloj del servidor
+    S->>S: Validar horario edad teléfono modalidad y productos sin reservar
+    alt Cotización caducada u otra condición mutable rechazada
+     S->>P: Repetir búsqueda por codigo con lectura nueva fuera de transacción
+     P->>M: Consultar codigo
+     M->>DB: Leer pedido por codigo
+     DB-->>M: Resultado
+     M-->>P: Resultado
+     P-->>S: Resultado
+     alt Pedido creado por otra solicitud
+      S->>S: Comparar titular y contenido canónico sin precios
+      S-->>C: 200 pedido existente o 409 conflicto_idempotencia
+     else Pedido aún inexistente
+      S-->>C: 409 cotizacion_caducada u otro rechazo mutable
+     end
+    else Vigente y condiciones válidas
+     Note over S: Continúa en D2-P2: transacción de registro con pedido nuevo, vigente y con condiciones válidas
+    end
+   end
+  end
+ end
+ Note over S: Se respeta el precio firmado durante la vigencia aunque cambie el precio actual
+ Note over S: Sin clave_idempotencia y sin reserva o descuento de stock
+ Note over S: Un reenvío válido resuelve el pedido existente incluso después de caducar
+ Note over S: No registrar el token en URL registros ni auditoría
+ C-->>R: Respuesta
+ R-->>F: Respuesta
+ F-->>U: Resultado

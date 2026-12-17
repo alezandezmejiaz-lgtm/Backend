@@ -1,0 +1,70 @@
+sequenceDiagram
+ actor U as Usuario
+ participant F as Frontend
+ participant R as routes y middleware
+ participant C as controllers
+ participant S as services
+ participant P as repositories
+ participant M as models
+     Note over S: Continuación de D2-P1: pedido inexistente, cotización vigente y condiciones válidas
+     S->>P: Iniciar transacción y revalidar condiciones mutables
+     P->>M: Operar
+     M->>DB: Leer productos activos con FOR SHARE en orden ascendente sin leer el precio
+     S->>S: Fijar T0 y recomprobar vigencia con T0 y horario
+     M->>DB: Registrar pedido retiro y efectivo pendiente
+     M->>DB: Registrar detalles con precios firmados
+     M->>DB: Registrar historial auditoría y notificaciones
+     alt Escritura correcta
+      M->>DB: COMMIT
+      DB-->>M: Confirmado
+      M-->>P: Pedido creado
+      P-->>S: Pedido creado
+      S->>S: Tras COMMIT enviar push independiente
+      S-->>C: 201 pedido nuevo
+     else Codigo duplicado
+      M->>DB: ROLLBACK
+      M->>DB: Consultar codigo fuera de la transacción fallida
+      DB-->>M: Resultado
+      M-->>P: Resultado
+      P-->>S: Resultado
+      S->>S: Comparar titular y contenido canónico sin precios
+      S-->>C: 200 pedido existente o 409 conflicto_idempotencia
+     else Rechazo mutable durante la transacción
+      M->>DB: ROLLBACK
+      M->>DB: Consultar codigo con lectura nueva fuera de transacción
+      DB-->>M: Resultado
+      M-->>P: Resultado
+      P-->>S: Resultado
+      alt Pedido creado por otra solicitud
+       S->>S: Comparar titular y contenido canónico sin precios
+       S-->>C: 200 pedido existente o 409 conflicto_idempotencia
+      else Pedido aún inexistente
+       S-->>C: Rechazo mutable original
+      end
+     else Interbloqueo 1213 o espera 1205
+      M->>DB: ROLLBACK
+      S->>S: Repetir desde la búsqueda por codigo con máximo de intentos acotado
+      S->>P: Si se agotan los intentos repetir la búsqueda por codigo con lectura nueva
+      P->>M: Consultar codigo
+      M->>DB: Leer pedido por codigo
+      DB-->>M: Resultado
+      M-->>P: Resultado
+      P-->>S: Resultado
+      alt Pedido creado por otra solicitud
+       S-->>C: 200 pedido existente o 409 conflicto_idempotencia
+      else Pedido aún inexistente
+       S-->>C: 503 conflicto_concurrencia
+      end
+     else Otra falla
+      M->>DB: ROLLBACK
+      M-->>P: Error controlado
+      P-->>S: Error controlado
+      S-->>C: Error controlado
+     end
+ Note over S: Se respeta el precio firmado durante la vigencia aunque cambie el precio actual
+ Note over S: Sin clave_idempotencia y sin reserva o descuento de stock
+ Note over S: Un reenvío válido resuelve el pedido existente incluso después de caducar
+ Note over S: No registrar el token en URL registros ni auditoría
+ C-->>R: Respuesta
+ R-->>F: Respuesta
+ F-->>U: Resultado
