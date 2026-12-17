@@ -44,6 +44,8 @@ import { crearCatalogoService } from '../src/services/catalogoService.js';
 import { crearCatalogoExistenciasService } from '../src/services/catalogoExistenciasService.js';
 // Composicion de la aplicacion.
 import { componerServidorLocal } from '../src/config/composicionAdministracion.js';
+// TSK-086 (E17): configuracion de cotizaciones, sin valores por defecto; si falta algo, E17 responde 503.
+import { leerConfiguracionCotizacion } from '../src/config/cotizacionConfiguracion.js';
 
 // Escritura sincrona del registro de arranque.
 import { appendFileSync, mkdirSync } from 'node:fs';
@@ -113,8 +115,10 @@ const modelos = definirModelosCatalogo({ sequelize, DataTypes });
 const cuentas = definirModelosCuenta({ sequelize, DataTypes });
 // Catalogo publico con limite de filas y busqueda enlazada.
 const catalogoRepository = crearCatalogoRepository({ ...modelos, limiteFilas: 100, politicaDisponibilidad: () => true, crearLiteral: Sequelize.literal, operadorY: Op.and });
+// Lectura de existencias reales (solo lectura, sin reserva), compartida con el catalogo y con E17.
+const existenciasRepository = crearExistenciasRepository({ inventarioModel: modelos.inventarioModel });
 // Une catalogo y existencias reales.
-const catalogoService = crearCatalogoExistenciasService({ catalogoService: crearCatalogoService({ catalogoRepository }), existenciasRepository: crearExistenciasRepository({ inventarioModel: modelos.inventarioModel }) });
+const catalogoService = crearCatalogoExistenciasService({ catalogoService: crearCatalogoService({ catalogoRepository }), existenciasRepository });
 // Agrupa los repositorios que usa el panel.
 const repositorios = {
   // Altas y auditoria.
@@ -131,7 +135,7 @@ const repositorios = {
   permisos: crearPermisoRepository({ sequelize }),
 };
 // Compone la aplicacion.
-const app = await componerServidorLocal({ express, repositorios, catalogoService, enTransaccion: (trabajo) => sequelize.transaction(trabajo), almacen: crearAlmacenImagenes(fileURLToPath(new URL('../uploads/productos', import.meta.url))) });
+const app = await componerServidorLocal({ express, repositorios, catalogoService, enTransaccion: (trabajo) => sequelize.transaction(trabajo), almacen: crearAlmacenImagenes(fileURLToPath(new URL('../uploads/productos', import.meta.url))), cotizaciones: { configuracion: leerConfiguracionCotizacion(process.env), leerProductosPorIds: catalogoRepository.buscarProductosActivosPorIds, leerExistenciasPorIds: existenciasRepository.leerPorProductos } });
 // Escucha exclusivamente en el bucle local.
 app.listen(3001, '127.0.0.1', (error) => {
   // Puerto ocupado u otro fallo de escucha.

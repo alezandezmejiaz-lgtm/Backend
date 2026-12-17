@@ -68,6 +68,19 @@ export function crearSesionUsuarioService({ cuentaRepository, identidadRepositor
     // Solo expone el rol.
     return { rol: 'Usuario' };
   }
+  // TSK-086 (E17): autoriza una operacion protegida del Usuario y devuelve su identificador, que sale siempre del token y nunca del cuerpo.
+  async function autorizar(token) {
+    // Consulta identidad, estado y rol vigentes en la base.
+    const { resultado, usuario } = await identidad.comprobarRol(token, 'Usuario');
+    // Token ausente, ajeno, revocado, vencido o cuenta no activa.
+    if (resultado === 'no_autenticado') throw new ErrorAdministracion(401, 'sesion_no_valida');
+    // La cuenta existe y esta activa, pero su rol actual no es Usuario (contrato 4.1.3: 403 sin_permiso).
+    if (resultado === 'rol_insuficiente') throw new ErrorAdministracion(403, 'sin_permiso');
+    // La base no respondio: se deniega sin afirmar nada sobre la sesion.
+    if (resultado !== 'rol_confirmado') throw new ErrorAdministracion(503, 'no_disponible');
+    // Entrega solo el identificador y el rol confirmados.
+    return usuario;
+  }
   // Cierra la sesion revocando su identificador.
   async function cerrar(token) {
     // Lee la credencial vigente.
@@ -80,5 +93,5 @@ export function crearSesionUsuarioService({ cuentaRepository, identidadRepositor
     await auditar({ idUsuario: datos.id_usuario, accion: 'cierre_sesion' });
   }
   // Expone las operaciones.
-  return Object.freeze({ iniciar, perfil, cerrar });
+  return Object.freeze({ iniciar, perfil, autorizar, cerrar });
 }

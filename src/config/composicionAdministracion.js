@@ -27,12 +27,19 @@ import { crearRegistroService } from '../services/registroService.js';
 import { crearSesionUsuarioService } from '../services/sesionUsuarioService.js';
 // Nombres validos de fotografias.
 import { NOMBRE_IMAGEN } from '../utils/almacenImagenes.js';
+// TSK-086 (E17): manejadores, rutas y servicio de cotizacion.
+import { crearCotizacionController } from '../controllers/cotizacionController.js';
+// Ruta POST /api/cotizaciones.
+import { registrarRutasCotizacion } from '../routes/cotizacionRoutes.js';
+// Servicio que cotiza y firma el token.
+import { crearCotizacionService } from '../services/cotizacionService.js';
 
 // Rutas de imagen incluidas en la aplicacion Android.
 const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 
 // Construye la aplicacion con las dependencias de datos recibidas.
-export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen }) {
+// TSK-086: "cotizaciones" es opcional; sin el no se registra E17. Con el, la clave y la duracion llegan por configuracion y, si faltan, E17 responde 503.
+export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones }) {
   // Fabrica limitadores en memoria con los mismos limites (RNF-014).
   const nuevoLimitador = () => crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 20, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   // Limitador del volumen general y del inicio de sesion administrativo.
@@ -73,6 +80,20 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     // Continua.
     return next();
   });
+  // TSK-086 (E17): CORS de cotizaciones, solo si la ruta se registra; mismo origen de Capacitor, solo POST y sin cookies.
+  if (cotizaciones !== undefined) {
+    // Aplica a la ruta de cotizaciones antes del limite de volumen, para que la app pueda leer tambien el rechazo 429.
+    app.use('/api/cotizaciones', (req, res, next) => {
+      // La respuesta depende del origen recibido.
+      res.set('Vary', 'Origin');
+      // Autoriza exclusivamente el origen de Capacitor.
+      if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
+      // La preflight termina sin cuerpo ni credenciales.
+      if (req.method === 'OPTIONS') return res.set('Cache-Control', 'no-store').status(204).end();
+      // Continua.
+      return next();
+    });
+  }
   // Cabeceras comunes y limite de volumen.
   app.use((req, res, next) => {
     // Sin cache ni deteccion de tipos.
@@ -121,6 +142,26 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion }) });
   // Rutas de registro y sesion de Usuario.
   registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario }) });
+  // TSK-086 (E17): registra POST /api/cotizaciones solo si se entrego la composicion de cotizaciones.
+  if (cotizaciones !== undefined) {
+    // Servicio con la clave y la duracion recibidas; si faltan, cada solicitud responde 503 no_disponible.
+    const cotizacion = crearCotizacionService({
+      // Clave, identificador de clave, clave del codigo, duracion y tope; sin valores por defecto.
+      configuracion: cotizaciones.configuracion,
+      // Lectura de productos activos por identificador (repositorio de catalogo).
+      leerProductosPorIds: cotizaciones.leerProductosPorIds,
+      // Lectura real de existencias, solo lectura y sin reserva, para los avisos informativos de la cotizacion.
+      leerExistenciasPorIds: cotizaciones.leerExistenciasPorIds,
+      // Consulta del pedido por codigo; el repositorio real de pedidos llega en el incremento 2 y, sin el, la cotizacion anterior responde 503.
+      buscarPedidoPorCodigo: cotizaciones.buscarPedidoPorCodigo,
+      // Reloj del servidor en segundos UTC, sustituible en pruebas.
+      ahoraSegundos: cotizaciones.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)),
+      // Generador del identificador de cotizacion; si es undefined se usa el aleatorio del servicio.
+      generarIdCotizacion: cotizaciones.generarIdCotizacion
+    });
+    // Registra la ruta con el controlador y la sesion de Usuario ya compuesta.
+    registrarRutasCotizacion({ app, express, controlador: crearCotizacionController({ sesion: sesionUsuario, cotizacion }) });
+  }
   // Ruta desconocida.
   app.use((req, res) => res.status(404).json({ error: 'no_encontrado' }));
   // Cuerpo mal formado o demasiado grande, sin traza.

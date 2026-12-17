@@ -289,6 +289,20 @@ export function crearCatalogoRepository({ categoriaModel, productoModel, inventa
     return convertirProducto(fila);
   }
 
+  // TSK-086 (E17): lee en UNA consulta los productos visibles cuyos identificadores se indican; los ocultos o inexistentes no aparecen.
+  async function buscarProductosActivosPorIds(ids) {
+    // Exige una lista de 1 a 50 identificadores BIGINT textuales, sin repetidos, para no consultar entradas imposibles.
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 || ids.some((id) => !esIdentificador(id)) || new Set(ids).size !== ids.length) throw new ErrorCatalogoRepository('entrada_invalida');
+    // Copia la lista para que un cambio posterior del llamante no altere la consulta.
+    const copia = [...ids];
+    // Ejecuta una sola lectura protegida con los mismos filtros de actividad; el tope es el número de identificadores pedidos.
+    const filas = await leer(() => productoModel.findAll({ ...opcionesProducto({ id_producto: copia }), limit: copia.length }));
+    // Una lista con más filas que identificadores pedidos es imposible (la clave es única) y se rechaza como respuesta inesperada.
+    if (Array.isArray(filas) && filas.length > copia.length) throw new ErrorCatalogoRepository('respuesta_inesperada');
+    // Comprueba la lista y valida cada producto; sin coincidencias devuelve una lista vacía.
+    return comprobarLista(filas).map(convertirProducto);
+  }
+
   // Busca y filtra productos visibles combinando con AND los criterios presentes; {} no aplica ninguno.
   async function filtrarProductosActivos(criterios) {
     // Valida toda la entrada antes de construir o ejecutar consultas.
@@ -328,6 +342,6 @@ export function crearCatalogoRepository({ categoriaModel, productoModel, inventa
     return productos.filter((producto) => producto.disponible === copia.disponible);
   }
 
-  // Expone únicamente las cuatro lecturas en un objeto congelado.
-  return Object.freeze({ listarCategoriasActivas, listarProductosActivos, buscarProductoActivoPorId, filtrarProductosActivos });
+  // Expone únicamente las lecturas en un objeto congelado (TSK-086 añade buscarProductosActivosPorIds).
+  return Object.freeze({ listarCategoriasActivas, listarProductosActivos, buscarProductoActivoPorId, filtrarProductosActivos, buscarProductosActivosPorIds });
 }
