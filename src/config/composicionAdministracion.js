@@ -33,13 +33,27 @@ import { crearCotizacionController } from '../controllers/cotizacionController.j
 import { registrarRutasCotizacion } from '../routes/cotizacionRoutes.js';
 // Servicio que cotiza y firma el token.
 import { crearCotizacionService } from '../services/cotizacionService.js';
+// TSK-087 (E1): manejadores, rutas y servicio de registro de pedidos.
+import { crearPedidoController } from '../controllers/pedidoController.js';
+// Ruta POST /api/pedidos.
+import { registrarRutasPedido } from '../routes/pedidoRoutes.js';
+// Servicio que registra el pedido de retiro y efectivo.
+import { crearPedidoService } from '../services/pedidoService.js';
+// TSK-088 (E8): manejadores, rutas y servicio de confirmación de pedidos del Administrador.
+import { crearPedidoAdminController } from '../controllers/pedidoAdminController.js';
+// Ruta POST /api/admin/pedidos/:id/confirmacion.
+import { registrarRutasPedidoAdmin } from '../routes/pedidoAdminRoutes.js';
+// Servicio que confirma el pedido y descuenta el stock una sola vez.
+import { crearConfirmacionPedidoService } from '../services/pedidoConfirmacionService.js';
 
 // Rutas de imagen incluidas en la aplicacion Android.
 const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 
 // Construye la aplicacion con las dependencias de datos recibidas.
 // TSK-086: "cotizaciones" es opcional; sin el no se registra E17. Con el, la clave y la duracion llegan por configuracion y, si faltan, E17 responde 503.
-export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones }) {
+// TSK-087: "pedidos" es opcional; sin el no se registra E1. Sin "verificarEdad" todo pedido real queda bloqueado (RF-264, DP-17).
+// TSK-088: "pedidosAdmin" es opcional; sin el no se registra E8. Sin "verificarEdad" toda confirmación real queda bloqueada (RF-264, DP-17).
+export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin }) {
   // Fabrica limitadores en memoria con los mismos limites (RNF-014).
   const nuevoLimitador = () => crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 20, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   // Limitador del volumen general y del inicio de sesion administrativo.
@@ -80,10 +94,12 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     // Continua.
     return next();
   });
-  // TSK-086 (E17): CORS de cotizaciones, solo si la ruta se registra; mismo origen de Capacitor, solo POST y sin cookies.
-  if (cotizaciones !== undefined) {
-    // Aplica a la ruta de cotizaciones antes del limite de volumen, para que la app pueda leer tambien el rechazo 429.
-    app.use('/api/cotizaciones', (req, res, next) => {
+  // TSK-086 (E17) y TSK-087 (E1): CORS de cotizaciones y pedidos, solo para las rutas que se registran; mismo origen de Capacitor, solo POST y sin cookies.
+  const rutasConCors = [...(cotizaciones !== undefined ? ['/api/cotizaciones'] : []), ...(pedidos !== undefined ? ['/api/pedidos'] : [])];
+  // Solo se instala el manejador si hay alguna ruta registrada.
+  if (rutasConCors.length > 0) {
+    // Aplica a esas rutas antes del limite de volumen, para que la app pueda leer tambien el rechazo 429.
+    app.use(rutasConCors, (req, res, next) => {
       // La respuesta depende del origen recibido.
       res.set('Vary', 'Origin');
       // Autoriza exclusivamente el origen de Capacitor.
@@ -152,8 +168,8 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       leerProductosPorIds: cotizaciones.leerProductosPorIds,
       // Lectura real de existencias, solo lectura y sin reserva, para los avisos informativos de la cotizacion.
       leerExistenciasPorIds: cotizaciones.leerExistenciasPorIds,
-      // Consulta del pedido por codigo; el repositorio real de pedidos llega en el incremento 2 y, sin el, la cotizacion anterior responde 503.
-      buscarPedidoPorCodigo: cotizaciones.buscarPedidoPorCodigo,
+      // Consulta del pedido por codigo (DP-41): la recibida o, si se entrego la composicion de pedidos, la del repositorio real; sin ninguna, la cotizacion anterior responde 503.
+      buscarPedidoPorCodigo: cotizaciones.buscarPedidoPorCodigo ?? pedidos?.repositorio?.buscarPorCodigo,
       // Reloj del servidor en segundos UTC, sustituible en pruebas.
       ahoraSegundos: cotizaciones.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)),
       // Generador del identificador de cotizacion; si es undefined se usa el aleatorio del servicio.
@@ -161,6 +177,53 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     });
     // Registra la ruta con el controlador y la sesion de Usuario ya compuesta.
     registrarRutasCotizacion({ app, express, controlador: crearCotizacionController({ sesion: sesionUsuario, cotizacion }) });
+  }
+  // TSK-087 (E1): registra POST /api/pedidos solo si se entrego la composicion de pedidos.
+  if (pedidos !== undefined) {
+    // Servicio con la configuracion y el repositorio recibidos; sin verificador de edad todo registro se rechaza.
+    const pedidoService = crearPedidoService({
+      // Claves, identificador y tope; sin valores por defecto.
+      configuracion: pedidos.configuracion,
+      // Repositorio de pedidos.
+      repositorio: pedidos.repositorio,
+      // Transaccion gestionada de la composicion: COMMIT al terminar el trabajo y ROLLBACK si lanza.
+      enTransaccion,
+      // Reloj del servidor en segundos UTC, sustituible en pruebas.
+      ahoraSegundos: pedidos.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)),
+      // Puerto de verificacion de edad: ausente en la composicion real, por lo que los pedidos reales quedan bloqueados.
+      verificarEdad: pedidos.verificarEdad,
+      // Puerto de push, invocado solo despues del COMMIT; ausente si no hay proveedor aprobado.
+      notificarPush: pedidos.notificarPush,
+      // Maximo de intentos ante interbloqueo; undefined usa el valor provisional del servicio.
+      maximoIntentos: pedidos.maximoIntentos,
+      // Espera entre reintentos; undefined usa la espera real.
+      esperar: pedidos.esperar
+    });
+    // Registra la ruta con el controlador y la sesion de Usuario ya compuesta.
+    registrarRutasPedido({ app, express, controlador: crearPedidoController({ sesion: sesionUsuario, pedidos: pedidoService }) });
+  }
+  // TSK-088 (E8): registra POST /api/admin/pedidos/:id/confirmacion solo si se entrego la composicion de confirmacion.
+  // Sin CORS a proposito: como las demas rutas /api/admin/*, AdminWeb la llama con ruta relativa y el proxy de desarrollo (proxy.conf.json: /api/admin → 127.0.0.1:3001) la hace mismo origen.
+  if (pedidosAdmin !== undefined) {
+    // Servicio con el repositorio recibido; sin verificador de edad toda confirmacion se rechaza.
+    const confirmacion = crearConfirmacionPedidoService({
+      // Repositorio de pedidos, inventarios y movimientos.
+      repositorio: pedidosAdmin.repositorio,
+      // Transaccion gestionada de la composicion: COMMIT al terminar el trabajo y ROLLBACK si lanza.
+      enTransaccion,
+      // Reloj del servidor en segundos UTC, sustituible en pruebas.
+      ahoraSegundos: pedidosAdmin.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)),
+      // Puerto de verificacion de edad: ausente en la composicion real, por lo que la confirmacion real queda bloqueada.
+      verificarEdad: pedidosAdmin.verificarEdad,
+      // Puerto de push, invocado solo despues del COMMIT; ausente si no hay proveedor aprobado.
+      notificarPush: pedidosAdmin.notificarPush,
+      // Maximo de intentos ante interbloqueo; undefined usa el valor provisional del servicio.
+      maximoIntentos: pedidosAdmin.maximoIntentos,
+      // Espera entre reintentos; undefined usa la espera real.
+      esperar: pedidosAdmin.esperar
+    });
+    // Registra la ruta con el controlador y la sesion administrativa ya compuesta.
+    registrarRutasPedidoAdmin({ app, express, controlador: crearPedidoAdminController({ sesion, confirmacion }) });
   }
   // Ruta desconocida.
   app.use((req, res) => res.status(404).json({ error: 'no_encontrado' }));

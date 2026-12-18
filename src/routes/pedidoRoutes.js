@@ -1,0 +1,7 @@
+// TSK-087 (4.2.2, incremento 2). Declara la ruta de E1: POST /api/pedidos (contrato 4.1.3 Rev. 4 §1.3).
+export function registrarRutasPedido({ app, express, controlador }) {
+  // Cuerpo de hasta 8 kb: la cotización firmada de 50 líneas cabe con margen (límite propuesto en 4.1.3).
+  const cuerpo = express.json({ limit: '8kb' });
+  // Registro: se autoriza al Usuario antes de leer el cuerpo y solo después se interpreta el JSON.
+  app.post('/api/pedidos', controlador.exigirUsuario, cuerpo, controlador.registrar);
+}

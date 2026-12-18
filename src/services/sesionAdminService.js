@@ -65,7 +65,8 @@ export function crearSesionAdminService({ cuentaRepository, identidadRepository,
     }
   }
   // Comprueba identidad, estado, rol y permisos de una solicitud protegida (RNF-012).
-  async function autorizar(token) {
+  // TSK-088: el segundo argumento es opcional; con un código de operación (por ejemplo 'pedidos.confirmar') se exige ese permiso en lugar del conjunto de carga.
+  async function autorizar(token, permiso) {
     // Consulta la identidad actual.
     const { resultado, usuario } = await identidad.comprobarRol(token, 'Administrador');
     // Sin sesion valida.
@@ -74,8 +75,19 @@ export function crearSesionAdminService({ cuentaRepository, identidadRepository,
     if (resultado === 'rol_insuficiente') throw new ErrorAdministracion(403, 'sin_permiso');
     // Base no disponible.
     if (resultado !== 'rol_confirmado') throw new ErrorAdministracion(503, 'no_disponible');
-    // Permisos retirados despues de iniciar sesion.
-    if (!await tienePermisos()) throw new ErrorAdministracion(403, 'sin_permiso');
+    // TSK-088: con permiso de operación solicitado, el rol debe tenerlo asignado; un valor que no sea texto no autoriza nada.
+    if (permiso !== undefined) {
+      // Solo un código textual no vacío puede exigirse.
+      if (typeof permiso !== 'string' || permiso === '') throw new ErrorAdministracion(403, 'sin_permiso');
+      // Lee los permisos asignados al rol Administrador.
+      const asignados = await permisoRepository.codigosDeRol('Administrador');
+      // Sin el permiso de la operación se deniega.
+      if (!asignados.includes(permiso)) throw new ErrorAdministracion(403, 'sin_permiso');
+    // Sin permiso de operación, se mantiene la comprobación existente de los permisos de carga.
+    } else if (!await tienePermisos()) {
+      // Permisos retirados despues de iniciar sesion.
+      throw new ErrorAdministracion(403, 'sin_permiso');
+    }
     // Entrega el identificador para auditar.
     return usuario;
   }

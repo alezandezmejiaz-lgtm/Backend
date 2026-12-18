@@ -16,8 +16,14 @@ export function definirMovimientoInventarioModel(sequelize, DataTypes) {
     motivo: { type: DataTypes.STRING(255), allowNull: true },
     // Momento en que ocurre el movimiento.
     fecha: { type: DataTypes.DATE, allowNull: false },
+    // TSK-088 (E8): tipo del objeto que origina el movimiento, por ejemplo 'pedido'; columna VARCHAR(40) que ya existe en el SQL aprobado (DERCAS 7.4.3).
+    referencia_tipo: { type: DataTypes.STRING(40), allowNull: true },
+    // TSK-088 (E8): identificador del objeto de origen, sin clave foránea; columna BIGINT que ya existe en el SQL aprobado.
+    referencia_id: { type: DataTypes.BIGINT, allowNull: true },
     // Marca de creacion del registro.
     created_at: { type: DataTypes.DATE, allowNull: true },
+    // TSK-088 (E8): marca de actualización; columna DATETIME que ya existe en el SQL aprobado.
+    updated_at: { type: DataTypes.DATE, allowNull: true },
   }, {
     // Vincula el modelo con la tabla existente sin marcas automaticas.
     tableName: 'movimientos_inventario', freezeTableName: true, timestamps: false,

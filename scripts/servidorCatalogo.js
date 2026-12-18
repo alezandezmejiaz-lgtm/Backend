@@ -46,6 +46,10 @@ import { crearCatalogoExistenciasService } from '../src/services/catalogoExisten
 import { componerServidorLocal } from '../src/config/composicionAdministracion.js';
 // TSK-086 (E17): configuracion de cotizaciones, sin valores por defecto; si falta algo, E17 responde 503.
 import { leerConfiguracionCotizacion } from '../src/config/cotizacionConfiguracion.js';
+// TSK-087 (E1): modelos y repositorio de pedidos.
+import { definirModelosPedido } from '../src/models/pedidoModels.js';
+// Repositorio de pedidos (lectura por codigo y registro transaccional).
+import { crearPedidoRepository } from '../src/repositories/pedidoRepository.js';
 
 // Escritura sincrona del registro de arranque.
 import { appendFileSync, mkdirSync } from 'node:fs';
@@ -119,10 +123,18 @@ const catalogoRepository = crearCatalogoRepository({ ...modelos, limiteFilas: 10
 const existenciasRepository = crearExistenciasRepository({ inventarioModel: modelos.inventarioModel });
 // Une catalogo y existencias reales.
 const catalogoService = crearCatalogoExistenciasService({ catalogoService: crearCatalogoService({ catalogoRepository }), existenciasRepository });
+// Modelo de auditoria, definido una sola vez y compartido por las altas y los pedidos.
+const auditoriaModel = definirAuditoriaModel(sequelize, DataTypes);
+// Modelos de pedidos, detalles, pagos, historial, notificaciones y configuracion del negocio.
+const modelosPedido = definirModelosPedido({ sequelize, DataTypes });
+// Modelo de movimientos, definido una sola vez y compartido por las altas y la confirmacion de pedidos (TSK-088).
+const movimientoModel = definirMovimientoInventarioModel(sequelize, DataTypes);
+// Repositorio de pedidos con los modelos de cuenta, rol, producto, categoria, inventario y movimientos ya definidos; Sequelize aporta el literal y el operador del UPDATE condicionado.
+const pedidoRepository = crearPedidoRepository({ ...modelosPedido, auditoriaModel, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, productoModel: modelos.productoModel, categoriaModel: modelos.categoriaModel, inventarioModel: modelos.inventarioModel, movimientoModel, crearLiteral: Sequelize.literal, operadorMayorOIgual: Op.gte });
 // Agrupa los repositorios que usa el panel.
 const repositorios = {
   // Altas y auditoria.
-  altas: crearDatosPruebaRepository({ ...modelos, movimientoModel: definirMovimientoInventarioModel(sequelize, DataTypes), auditoriaModel: definirAuditoriaModel(sequelize, DataTypes) }),
+  altas: crearDatosPruebaRepository({ ...modelos, movimientoModel, auditoriaModel }),
   // Listados.
   listados: crearAdministracionRepository(modelos),
   // Autenticacion.
@@ -134,8 +146,10 @@ const repositorios = {
   // Permisos.
   permisos: crearPermisoRepository({ sequelize }),
 };
-// Compone la aplicacion.
-const app = await componerServidorLocal({ express, repositorios, catalogoService, enTransaccion: (trabajo) => sequelize.transaction(trabajo), almacen: crearAlmacenImagenes(fileURLToPath(new URL('../uploads/productos', import.meta.url))), cotizaciones: { configuracion: leerConfiguracionCotizacion(process.env), leerProductosPorIds: catalogoRepository.buscarProductosActivosPorIds, leerExistenciasPorIds: existenciasRepository.leerPorProductos } });
+// Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
+const configuracionCotizacion = leerConfiguracionCotizacion(process.env);
+// Compone la aplicacion; "pedidos" NO lleva verificarEdad ni push: sin verificador aprobado (RF-264, DP-17) los pedidos reales quedan bloqueados.
+const app = await componerServidorLocal({ express, repositorios, catalogoService, enTransaccion: (trabajo) => sequelize.transaction(trabajo), almacen: crearAlmacenImagenes(fileURLToPath(new URL('../uploads/productos', import.meta.url))), cotizaciones: { configuracion: configuracionCotizacion, leerProductosPorIds: catalogoRepository.buscarProductosActivosPorIds, leerExistenciasPorIds: existenciasRepository.leerPorProductos }, pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository }, pedidosAdmin: { repositorio: pedidoRepository } });
 // Escucha exclusivamente en el bucle local.
 app.listen(3001, '127.0.0.1', (error) => {
   // Puerto ocupado u otro fallo de escucha.
