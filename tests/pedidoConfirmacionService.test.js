@@ -390,7 +390,7 @@ test('el push se invoca solo después del COMMIT y su fallo no revierte ni cambi
 // Caso de prueba: horario con cierre por defecto.
 test('horario: configuración ausente o inválida responde 409 horario_no_configurado y fuera de horario 409 fuera_de_horario', async () => {
   // Configuraciones defectuosas.
-  const casos = [null, configuracionAbierta({ horarios_json: '{no-json' }), configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 0, abre: '14:00', cierra: '24:00' }] } }), configuracionAbierta({ modalidades_json: { retiro: 'si', domicilio: false } })];
+  const casos = [null, configuracionAbierta({ horarios_json: '{no-json' }), configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 7, abre: '14:00', cierra: '24:00' }] } }), configuracionAbierta({ modalidades_json: { retiro: 'si', domicilio: false } })];
   // Recorre cada caso.
   for (const configuracion of casos) {
     // Monta el servicio con esa configuración.
@@ -400,12 +400,20 @@ test('horario: configuración ausente o inválida responde 409 horario_no_config
     // No hubo efectos.
     sinEfectos(almacen);
   }
-  // Domingo a las 15:00 locales (20:00 UTC): cerrado.
-  const domingo = montar({ reloj: crearReloj(Date.UTC(2027, 0, 17, 20, 0, 0) / 1000) });
+  // Domingo a las 15:00 locales (20:00 UTC): con el horario oficial (lunes a domingo, 00:00–24:00) está abierto y confirma.
+  const domingoAbierto = montar({ reloj: crearReloj(Date.UTC(2027, 0, 17, 20, 0, 0) / 1000) });
+  // Se confirma sin ser idempotente.
+  assert.equal((await domingoAbierto.servicio.confirmar('5', undefined, ADMIN)).idempotente, false);
+  // Configuración que estrecha el horario al lunes de 08:00 a 20:00: el domingo queda cerrado.
+  const soloLunes = configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 1, abre: '08:00', cierra: '20:00' }] } });
+  // Domingo a las 15:00 locales con esa configuración.
+  const domingo = montar({ almacen: crearAlmacenConfirmacion({ configuracion: soloLunes }), reloj: crearReloj(Date.UTC(2027, 0, 17, 20, 0, 0) / 1000) });
   // Se rechaza.
   esperarError(await rechazo(domingo.servicio.confirmar('5', undefined, ADMIN)), 409, 'fuera_de_horario');
-  // Viernes a las 13:59:59 locales (18:59:59 UTC): aún cerrado.
-  const temprano = montar({ reloj: crearReloj(Date.UTC(2027, 0, 15, 18, 59, 59) / 1000) });
+  // Configuración que estrecha el viernes a partir de las 14:00.
+  const desdeLas14 = configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 5, abre: '14:00', cierra: '24:00' }] } });
+  // Viernes a las 13:59:59 locales (18:59:59 UTC): aún cerrado por la configuración estrecha.
+  const temprano = montar({ almacen: crearAlmacenConfirmacion({ configuracion: desdeLas14 }), reloj: crearReloj(Date.UTC(2027, 0, 15, 18, 59, 59) / 1000) });
   // Se rechaza.
   esperarError(await rechazo(temprano.servicio.confirmar('5', undefined, ADMIN)), 409, 'fuera_de_horario');
   // Una lectura fallida de la configuración responde 503 y nunca se interpreta como negocio abierto.

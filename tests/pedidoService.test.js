@@ -436,12 +436,12 @@ test('configuración de negocio ausente, ilegible o inválida cierra el registro
     configuracionAbierta({ horarios_json: { zona: 'UTC', dias: [{ dia: 5, abre: '00:00', cierra: '24:00' }] } }),
     // Hora de cierre anterior a la de apertura.
     configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 5, abre: '20:00', cierra: '08:00' }] } }),
-    // Horario que habilita el domingo: la configuración no puede ampliar el horario oficial.
-    configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 0, abre: '14:00', cierra: '24:00' }, { dia: 5, abre: '14:00', cierra: '24:00' }] } }),
-    // Horario que abre un minuto antes de las 14:00.
-    configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 5, abre: '13:59', cierra: '20:00' }] } }),
-    // Horario de las 24 horas, fuera de la ventana oficial.
-    configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 5, abre: '00:00', cierra: '24:00' }] } }),
+    // Día fuera del rango 0 a 6: la configuración no puede salir de la semana oficial.
+    configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 7, abre: '14:00', cierra: '24:00' }, { dia: 5, abre: '14:00', cierra: '24:00' }] } }),
+    // Horario que abre antes de las 00:00 (hora mal formada).
+    configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 5, abre: '-1:00', cierra: '20:00' }] } }),
+    // Horario que cierra después de las 24:00, fuera de la ventana oficial.
+    configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 5, abre: '00:00', cierra: '24:30' }] } }),
     // Modalidades con un valor que no es booleano.
     configuracionAbierta({ modalidades_json: { retiro: 'si', domicilio: false } }),
     // Métodos de pago sin la clave banca_movil.
