@@ -50,6 +50,8 @@ import { leerConfiguracionCotizacion } from '../src/config/cotizacionConfiguraci
 import { definirModelosPedido } from '../src/models/pedidoModels.js';
 // Repositorio de pedidos (lectura por codigo y registro transaccional).
 import { crearPedidoRepository } from '../src/repositories/pedidoRepository.js';
+// TSK-091: repositorio de solo consulta de pedidos (E2, E3, E6 y E7).
+import { crearPedidoConsultaRepository } from '../src/repositories/pedidoConsultaRepository.js';
 
 // Escritura sincrona del registro de arranque.
 import { appendFileSync, mkdirSync } from 'node:fs';
@@ -131,6 +133,8 @@ const modelosPedido = definirModelosPedido({ sequelize, DataTypes });
 const movimientoModel = definirMovimientoInventarioModel(sequelize, DataTypes);
 // Repositorio de pedidos con los modelos de cuenta, rol, producto, categoria, inventario y movimientos ya definidos; Sequelize aporta el literal y el operador del UPDATE condicionado.
 const pedidoRepository = crearPedidoRepository({ ...modelosPedido, auditoriaModel, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, productoModel: modelos.productoModel, categoriaModel: modelos.categoriaModel, inventarioModel: modelos.inventarioModel, movimientoModel, crearLiteral: Sequelize.literal, operadorMayorOIgual: Op.gte });
+// Repositorio de consulta de pedidos: modelos de pedidos y de cuentas/productos ya definidos; Sequelize aporta los operadores LIKE y OR.
+const pedidoConsultaRepository = crearPedidoConsultaRepository({ pedidoModel: modelosPedido.pedidoModel, pedidoDetalleModel: modelosPedido.pedidoDetalleModel, pagoModel: modelosPedido.pagoModel, historialEstadoPedidoModel: modelosPedido.historialEstadoPedidoModel, usuarioModel: cuentas.usuarioModel, productoModel: modelos.productoModel, operadores: { like: Op.like, or: Op.or } });
 // Agrupa los repositorios que usa el panel.
 const repositorios = {
   // Altas y auditoria.
@@ -149,7 +153,7 @@ const repositorios = {
 // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
 const configuracionCotizacion = leerConfiguracionCotizacion(process.env);
 // Compone la aplicacion; "pedidos" NO lleva verificarEdad ni push: sin verificador aprobado (RF-264, DP-17) los pedidos reales quedan bloqueados.
-const app = await componerServidorLocal({ express, repositorios, catalogoService, enTransaccion: (trabajo) => sequelize.transaction(trabajo), almacen: crearAlmacenImagenes(fileURLToPath(new URL('../uploads/productos', import.meta.url))), cotizaciones: { configuracion: configuracionCotizacion, leerProductosPorIds: catalogoRepository.buscarProductosActivosPorIds, leerExistenciasPorIds: existenciasRepository.leerPorProductos }, pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository }, pedidosAdmin: { repositorio: pedidoRepository } });
+const app = await componerServidorLocal({ express, repositorios, catalogoService, enTransaccion: (trabajo) => sequelize.transaction(trabajo), almacen: crearAlmacenImagenes(fileURLToPath(new URL('../uploads/productos', import.meta.url))), cotizaciones: { configuracion: configuracionCotizacion, leerProductosPorIds: catalogoRepository.buscarProductosActivosPorIds, leerExistenciasPorIds: existenciasRepository.leerPorProductos }, pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository }, pedidosAdmin: { repositorio: pedidoRepository }, pedidosConsulta: { repositorio: pedidoConsultaRepository } });
 // Escucha exclusivamente en el bucle local.
 app.listen(3001, '127.0.0.1', (error) => {
   // Puerto ocupado u otro fallo de escucha.

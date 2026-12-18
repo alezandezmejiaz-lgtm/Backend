@@ -15,6 +15,8 @@ import { componerServidorLocal } from '../src/config/composicionAdministracion.j
 import { crearGestorToken } from '../src/utils/cotizacionToken.js';
 // Derivación del código del pedido.
 import { derivarCodigoPedido } from '../src/utils/codigoPedido.js';
+// Apertura del servidor en un puerto efímero que fetch no bloquee.
+import { abrirServidorLocal } from './dobles/servidorLocal.js';
 
 // Clave ficticia de firma de cotizaciones.
 const CLAVE = Buffer.from('clave-ficticia-de-cotizacion-0001-xx', 'utf8');
@@ -57,12 +59,8 @@ async function montar(t, { cotizaciones } = {}) {
   };
   // Aplicación compuesta; sin "cotizaciones" la ruta no se registra.
   const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' }, cotizaciones });
-  // Abre un puerto efímero en el bucle local.
-  const servidor = app.listen(0, '127.0.0.1');
-  // Espera la escucha.
-  await new Promise((resolver) => servidor.once('listening', resolver));
-  // Cierra el servidor al terminar la prueba.
-  t.after(() => servidor.close());
+  // Abre un puerto efímero permitido en el bucle local y lo cierra al terminar la prueba.
+  const servidor = await abrirServidorLocal(app, t);
   // Envía una solicitud y devuelve estado, cuerpo y cabeceras.
   const pedir = async (method, ruta, { cuerpo, token, origen } = {}) => {
     // Hace la solicitud real contra el puerto efímero.

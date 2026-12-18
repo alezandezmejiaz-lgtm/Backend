@@ -13,6 +13,8 @@ import express from 'express';
 import { componerServidorLocal } from '../src/config/composicionAdministracion.js';
 // Dobles y constantes compartidas.
 import { CLAVE, CLAVE_PEDIDOS, INICIO, configuracionAbierta, crearAlmacen, errorRepo } from './dobles/pedidoDobles.js';
+// Apertura del servidor en un puerto efímero que fetch no bloquee.
+import { abrirServidorLocal } from './dobles/servidorLocal.js';
 
 // Solicitud de registro con datos inventados.
 const SOLICITUD = Object.freeze({ nombre_completo: 'Persona Ficticia', correo: 'ficticia@example.test', telefono: '0990000000', contrasena: 'clave-ficticia', fecha_nacimiento: '1990-01-01', acepta_terminos: true });
@@ -48,12 +50,8 @@ async function montar(t, { pedidos, cotizaciones = true, almacen = crearAlmacen(
   const comp = pedidos === null ? undefined : { configuracion: { clave: CLAVE, kid: 'k1', clavePedidos: CLAVE_PEDIDOS, duracionSegundos: 600, topeSegundos: 1800 }, repositorio: almacen.repositorio, ahoraSegundos: () => reloj.ahora, esperar: async () => {}, ...pedidos };
   // Aplicación compuesta.
   const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: almacen.enTransaccion, almacen: { carpeta: '.' }, cotizaciones: cotiz, pedidos: comp });
-  // Abre un puerto efímero en el bucle local.
-  const servidor = app.listen(0, '127.0.0.1');
-  // Espera la escucha.
-  await new Promise((resolver) => servidor.once('listening', resolver));
-  // Cierra el servidor al terminar.
-  t.after(() => servidor.close());
+  // Abre un puerto efímero permitido en el bucle local y lo cierra al terminar.
+  const servidor = await abrirServidorLocal(app, t);
   // Envía una solicitud y devuelve estado, cuerpo y cabeceras.
   const pedir = async (method, ruta, { cuerpo, token, origen, crudo } = {}) => {
     // Hace la solicitud real.

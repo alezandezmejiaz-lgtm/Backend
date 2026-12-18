@@ -19,6 +19,8 @@ import { PERMISOS_CARGA } from '../src/services/autorizacionCargaService.js';
 import { crearAlmacenConfirmacion, pedidoBase } from './dobles/confirmacionDobles.js';
 // Dobles del registro de pedidos: instante inicial del reloj y error de repositorio con código fijo.
 import { INICIO, errorRepo } from './dobles/pedidoDobles.js';
+// Apertura del servidor en un puerto efímero que fetch no bloquee.
+import { abrirServidorLocal } from './dobles/servidorLocal.js';
 
 // Contraseña ficticia del administrador.
 const CLAVE_ADMIN = 'clave-admin-ficticia';
@@ -57,12 +59,8 @@ async function montar(t, { pedidosAdmin = {}, almacen = crearAlmacenConfirmacion
   const comp = pedidosAdmin === null ? undefined : { repositorio: almacen.repositorio, ahoraSegundos: () => INICIO, esperar: async () => {}, ...pedidosAdmin };
   // Aplicación compuesta con la transacción del almacén doble.
   const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: almacen.enTransaccion, almacen: { carpeta: '.' }, pedidosAdmin: comp });
-  // Abre un puerto efímero en el bucle local.
-  const servidor = app.listen(0, '127.0.0.1');
-  // Espera la escucha.
-  await new Promise((resolver) => servidor.once('listening', resolver));
-  // Cierra el servidor al terminar.
-  t.after(() => servidor.close());
+  // Abre un puerto efímero permitido en el bucle local y lo cierra al terminar.
+  const servidor = await abrirServidorLocal(app, t);
   // Envía una solicitud y devuelve estado, cuerpo y cabeceras.
   const pedir = async (method, ruta, { cuerpo, token } = {}) => {
     // Hace la solicitud real contra el puerto efímero.

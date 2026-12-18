@@ -15,6 +15,8 @@ import { crearRegistroService } from '../src/services/registroService.js';
 import { crearLimitadorIntentos } from '../src/utils/limitadorIntentos.js';
 // Hash real para sembrar la cuenta administradora ficticia.
 import { generarHash } from '../src/utils/hashContrasena.js';
+// Apertura del servidor en un puerto efimero que fetch no bloquee.
+import { abrirServidorLocal } from './dobles/servidorLocal.js';
 
 // Solicitud valida con datos inventados.
 const SOLICITUD = Object.freeze({ nombre_completo: 'Persona Ficticia', correo: 'Ficticia@Example.test', telefono: '0990000000', contrasena: 'clave-ficticia', fecha_nacimiento: '1990-01-01', acepta_terminos: true });
@@ -75,12 +77,8 @@ test('usuarios HTTP: registro, duplicado, sesion, perfil, cierre y rol cruzado',
   };
   // Aplicacion compuesta sin MySQL.
   const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' } });
-  // Puerto efimero en el bucle local.
-  const servidor = app.listen(0, '127.0.0.1');
-  // Espera la escucha.
-  await new Promise((resolver) => servidor.once('listening', resolver));
-  // Cierra al terminar.
-  t.after(() => servidor.close());
+  // Puerto efimero permitido en el bucle local, cerrado al terminar.
+  const servidor = await abrirServidorLocal(app, t);
   // Envia una solicitud y devuelve estado, cuerpo y cabeceras.
   const pedir = async (method, ruta, { cuerpo, token, origen = 'https://localhost' } = {}) => {
     // Solicitud real.

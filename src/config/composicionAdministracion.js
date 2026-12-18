@@ -45,6 +45,12 @@ import { crearPedidoAdminController } from '../controllers/pedidoAdminController
 import { registrarRutasPedidoAdmin } from '../routes/pedidoAdminRoutes.js';
 // Servicio que confirma el pedido y descuenta el stock una sola vez.
 import { crearConfirmacionPedidoService } from '../services/pedidoConfirmacionService.js';
+// TSK-091 (E2, E3, E6, E7): manejadores, rutas y servicio de consulta de pedidos.
+import { crearPedidoConsultaController } from '../controllers/pedidoConsultaController.js';
+// Rutas GET de consulta de pedidos.
+import { registrarRutasPedidoConsulta } from '../routes/pedidoConsultaRoutes.js';
+// Servicio de solo lectura de pedidos.
+import { crearPedidoConsultaService } from '../services/pedidoConsultaService.js';
 
 // Rutas de imagen incluidas en la aplicacion Android.
 const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
@@ -53,7 +59,8 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 // TSK-086: "cotizaciones" es opcional; sin el no se registra E17. Con el, la clave y la duracion llegan por configuracion y, si faltan, E17 responde 503.
 // TSK-087: "pedidos" es opcional; sin el no se registra E1. Sin "verificarEdad" todo pedido real queda bloqueado (RF-264, DP-17).
 // TSK-088: "pedidosAdmin" es opcional; sin el no se registra E8. Sin "verificarEdad" toda confirmación real queda bloqueada (RF-264, DP-17).
-export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin }) {
+// TSK-091: "pedidosConsulta" es opcional; sin el no se registran las consultas E2, E3, E6 y E7 (solo lectura).
+export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta }) {
   // Fabrica limitadores en memoria con los mismos limites (RNF-014).
   const nuevoLimitador = () => crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 20, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   // Limitador del volumen general y del inicio de sesion administrativo.
@@ -95,15 +102,18 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     return next();
   });
   // TSK-086 (E17) y TSK-087 (E1): CORS de cotizaciones y pedidos, solo para las rutas que se registran; mismo origen de Capacitor, solo POST y sin cookies.
-  const rutasConCors = [...(cotizaciones !== undefined ? ['/api/cotizaciones'] : []), ...(pedidos !== undefined ? ['/api/pedidos'] : [])];
+  // TSK-091: /api/pedidos tambien se publica si se registran las consultas E2/E3 de la app (GET); /api/admin/* no lleva CORS (AdminWeb usa mismo origen por proxy).
+  const rutasConCors = [...(cotizaciones !== undefined ? ['/api/cotizaciones'] : []), ...(pedidos !== undefined || pedidosConsulta !== undefined ? ['/api/pedidos'] : [])];
+  // Metodos permitidos en /api/pedidos segun lo que realmente se registra: GET (consultas) y POST (registro).
+  const metodosPedidos = [pedidosConsulta !== undefined ? 'GET' : null, pedidos !== undefined ? 'POST' : null].filter(Boolean).join(',');
   // Solo se instala el manejador si hay alguna ruta registrada.
   if (rutasConCors.length > 0) {
     // Aplica a esas rutas antes del limite de volumen, para que la app pueda leer tambien el rechazo 429.
     app.use(rutasConCors, (req, res, next) => {
       // La respuesta depende del origen recibido.
       res.set('Vary', 'Origin');
-      // Autoriza exclusivamente el origen de Capacitor.
-      if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
+      // Autoriza exclusivamente el origen de Capacitor; cotizaciones solo POST y pedidos los metodos registrados.
+      if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': req.baseUrl === '/api/pedidos' ? metodosPedidos : 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
       // La preflight termina sin cuerpo ni credenciales.
       if (req.method === 'OPTIONS') return res.set('Cache-Control', 'no-store').status(204).end();
       // Continua.
@@ -224,6 +234,13 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     });
     // Registra la ruta con el controlador y la sesion administrativa ya compuesta.
     registrarRutasPedidoAdmin({ app, express, controlador: crearPedidoAdminController({ sesion, confirmacion }) });
+  }
+  // TSK-091: registra las consultas E2, E3, E6 y E7 solo si se entrego la composicion de consulta.
+  if (pedidosConsulta !== undefined) {
+    // Servicio de solo lectura con el repositorio recibido.
+    const consulta = crearPedidoConsultaService({ repositorio: pedidosConsulta.repositorio });
+    // Registra las rutas con las sesiones de Usuario y de Administrador ya compuestas.
+    registrarRutasPedidoConsulta({ app, controlador: crearPedidoConsultaController({ sesionUsuario, sesionAdmin: sesion, consulta }) });
   }
   // Ruta desconocida.
   app.use((req, res) => res.status(404).json({ error: 'no_encontrado' }));
