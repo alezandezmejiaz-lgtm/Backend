@@ -35,6 +35,7 @@ import { definirAuditoriaModel } from '../src/models/auditoriaModel.js';
 import { leerClaveRestablecimiento, leerClaveRevocacion, leerClavesJwt } from '../src/utils/credencialJwt.js';
 import { crearEdadRepository } from '../src/repositories/edadRepository.js';
 import { crearRestablecimientoRepository } from '../src/repositories/restablecimientoRepository.js';
+import { crearCuentasAdminRepository } from '../src/repositories/cuentasAdminRepository.js';
 // Repositorios.
 import { crearCatalogoRepository } from '../src/repositories/catalogoRepository.js';
 // Existencias reales.
@@ -375,6 +376,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     permisos: crearPermisoRepository({ sequelize }),
     edad: crearEdadRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, auditoriaModel }),
     restablecimiento: crearRestablecimientoRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, auditoriaModel }),
+    cuentasAdmin: crearCuentasAdminRepository({ sequelize, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel }),
   };
   // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
   const configuracionCotizacion = leerConfiguracionCotizacion(entorno);
