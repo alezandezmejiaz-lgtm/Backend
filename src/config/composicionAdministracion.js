@@ -12,7 +12,7 @@ import { crearSesionAdminService } from '../services/sesionAdminService.js';
 // Registro de categorias y productos.
 import { crearAdministracionService } from '../services/administracionService.js';
 // Emision y verificacion de JWT.
-import { crearCalculadorHuella, crearCredencialJwt, leerClaveRevocacion, leerClavesJwt } from '../utils/credencialJwt.js';
+import { crearCalculadorHuella, crearCredencialJwt, leerClaveRestablecimiento, leerClaveRevocacion, leerClavesJwt } from '../utils/credencialJwt.js';
 // Limitador de intentos y volumen.
 import { crearLimitadorIntentos } from '../utils/limitadorIntentos.js';
 // Argon2id.
@@ -55,6 +55,11 @@ import { crearPedidoConsultaService } from '../services/pedidoConsultaService.js
 // TSK-116 (DEC03 opcion A): servicio de verificacion de edad presencial respaldado por auditorias.
 import { crearVerificacionEdadService } from '../services/verificacionEdadService.js';
 
+// TSK-118: servicio de recuperacion asistida (emision OP7 y canje OP8) y su codigo firmado sin estado.
+import { crearRestablecimientoService } from '../services/restablecimientoService.js';
+// TSK-118: emisor y verificador del codigo de restablecimiento.
+import { crearCodigoRestablecimiento } from '../utils/codigoRestablecimiento.js';
+
 // TSK-112 (RNF-080): resolvedor del origen real del cliente y lectura de su configuracion.
 import { crearResolvedorOrigen, leerConfiguracionOrigen } from '../utils/origenCliente.js';
 
@@ -62,7 +67,8 @@ import { crearResolvedorOrigen, leerConfiguracionOrigen } from '../utils/origenC
 const SEGMENTO_NUMERICO = /^[+-]?\d+$/;
 
 // TSK-116-C1: devuelve la ruta para el registro del servidor sustituyendo por ':id' cada segmento que sea un entero, incluso si llega codificado (%32).
-// Asi el registro no contiene identificadores vinculables a una persona, tampoco en respuestas 401 o 403; el resto de la ruta no cambia.
+// Solo sustituye los segmentos enteros por ':id' y conserva los demas segmentos tal cual, por lo que NO garantiza que la ruta no contenga otros identificadores (por ejemplo, codigos o nombres en un segmento no numerico).
+// Cubre los identificadores numericos de cuenta, pedido y producto de las rutas actuales, tambien en respuestas 401 o 403.
 export function rutaParaRegistro(ruta) {
   // Separa la ruta en segmentos, trabaja cada uno por separado y vuelve a unirlos con la barra.
   return String(ruta).split('/').map((segmento) => {
@@ -86,14 +92,18 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 // TSK-112: "entorno" es opcional (por defecto process.env); CONFIAR_CLOUDFLARE y CLOUDFLARE_RANGOS definen el origen del cliente y una configuracion invalida hace fallar la composicion.
 // TSK-114-C1: "entorno" puede traer JWT_CLAVE_USUARIO y JWT_CLAVE_ADMIN (minimo 32 caracteres Unicode cada una, distintas entre si y de REVOCACION_CLAVE) para firmar con claves estables; ausentes, cada una es aleatoria por proceso.
 // TSK-116: "repositorios.edad" es opcional (lecturas buscarUsuarioDestino y existeVerificacionPresencial); con el se registra POST /api/admin/cuentas/:id/verificacion-edad (permiso edad.verificar) y, si no se inyecta otro, su puerto verificarEdad alimenta pedidos y pedidosAdmin; sin el todo pedido real sigue bloqueado.
+// TSK-118: "repositorios.restablecimiento" es opcional (leerCuentaParaRestablecer, leerUltimaEmision y actualizarPasswordHash); con el se registran OP7 (POST /api/admin/cuentas/:id/codigo-restablecimiento, permiso cuentas.acceso.restablecer) y OP8 (POST /api/usuarios/restablecimiento) y "entorno" debe traer RESTABLECIMIENTO_CLAVE (minimo 32 caracteres Unicode, distinta de las demas claves); sin el repositorio las rutas no existen y la clave no se exige.
+// TSK-118: "restablecimiento" (parametro) es opcional y solo sustituye el reloj (ahoraSegundos) y el generador del nonce en pruebas.
 // TSK-114: "entorno" debe traer REVOCACION_CLAVE (minimo 32 caracteres Unicode); sin ella la composicion falla cerrada. "repositorios.identidades" debe exponer buscarHashPorId y "repositorios.altas" existeSesionCerrada.
-export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, entorno = process.env }) {
+export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, restablecimiento: opcionesRestablecimiento, entorno = process.env }) {
   // TSK-112: falla cerrada; sin CONFIAR_CLOUDFLARE='true' el origen es siempre la conexion directa y las cabeceras no se leen.
   const resolverOrigen = crearResolvedorOrigen(leerConfiguracionOrigen(entorno));
   // TSK-114: falla cerrada; sin REVOCACION_CLAVE valida no se compone la aplicacion. La clave solo vive en el calculador de huellas.
   const calcularHuella = crearCalculadorHuella(leerClaveRevocacion(entorno));
   // TSK-114-C1: claves de firma JWT estables y opcionales (JWT_CLAVE_USUARIO y JWT_CLAVE_ADMIN); presentes pero invalidas, repetidas o iguales a REVOCACION_CLAVE hacen fallar la composicion con un mensaje fijo.
   const clavesJwt = leerClavesJwt(entorno);
+  // TSK-118: falla cerrada; solo si se entregaron los repositorios de recuperacion se exige RESTABLECIMIENTO_CLAVE (la lectura lanza un mensaje fijo sin mostrar el valor).
+  const claveRestablecimiento = repositorios.restablecimiento === undefined ? undefined : leerClaveRestablecimiento(entorno);
   // Fabrica limitadores en memoria con los mismos limites (RNF-014).
   const nuevoLimitador = () => crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 20, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   // Limitador del volumen general y del inicio de sesion administrativo.
@@ -130,6 +140,42 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const registro = crearRegistroService({ laboratorio: { ahora: () => Date.now(), generarHash, enTransaccion, limitador: nuevoLimitador(), crearUsuario: (datos, opciones) => repositorios.registro.crearUsuario(datos, opciones), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) } });
   // TSK-116: servicio de verificacion de edad presencial; solo existe si se entregaron sus lecturas, y su escritura usa la auditoria y la transaccion de la composicion.
   const verificacionEdad = repositorios.edad === undefined ? undefined : crearVerificacionEdadService({ repositorio: repositorios.edad, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
+  // TSK-118: servicio de recuperacion asistida; solo existe con los repositorios inyectados, y sin el no cambia el comportamiento actual.
+  const servicioRestablecimiento = repositorios.restablecimiento === undefined ? undefined : (() => {
+    // Reloj del servidor en segundos UTC, sustituible en pruebas.
+    const ahoraSegundos = opcionesRestablecimiento?.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000));
+    // Fabrica un limitador de fallos por Administrador con el maximo indicado en una ventana de 15 minutos (RNF-014); no cuenta como acreditacion de RNF-080.
+    const limitadorPor = (maximo) => crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: maximo, maximoFallosPorCuentaYOrigen: maximo, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
+    // Crea el servicio con el codigo firmado, sus limitadores y las dependencias de datos.
+    return crearRestablecimientoService({
+      // Lecturas y cambio condicionado del hash.
+      repositorio: repositorios.restablecimiento,
+      // Busqueda de la cuenta por correo, la misma del inicio de sesion.
+      cuentaRepository: repositorios.cuentas,
+      // Lectura del hash del Administrador para su reautenticacion.
+      identidadRepository: repositorios.identidades,
+      // Transaccion gestionada de la composicion.
+      enTransaccion,
+      // Escritura de auditoria dentro de la transaccion recibida.
+      crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t),
+      // Comparacion Argon2id de la contrasena de reautenticacion.
+      verificarContrasena,
+      // Hash Argon2id de la contrasena nueva.
+      generarHash,
+      // TSK-118-C1: hash sin cuenta asociada (el mismo de la sesion de Usuario) que iguala el trabajo del canje cuando la cuenta no existe o no tiene hash.
+      hashReferencia: hashReferenciaUsuario,
+      // Codigo firmado con la clave de restablecimiento, distinta de las claves de acceso.
+      codigos: crearCodigoRestablecimiento({ clave: claveRestablecimiento, ahoraSegundos, generarNonce: opcionesRestablecimiento?.generarNonce }),
+      // Limite de emision: 10 por Administrador cada 15 minutos.
+      limitadorEmision: limitadorPor(10),
+      // Limite de fallos de reautenticacion: 5 por Administrador cada 15 minutos.
+      limitadorReautenticacion: limitadorPor(5),
+      // Limitador del canje por correo y origen, con los mismos limites que el inicio de sesion.
+      limitadorCanje: nuevoLimitador(),
+      // Reloj del servidor.
+      ahoraSegundos
+    });
+  })();
   // Aplicacion HTTP.
   const app = express();
   // No anuncia la tecnologia.
@@ -209,9 +255,9 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     return res.sendFile(join(almacen.carpeta, req.params.nombre), { cacheControl: false, headers: { 'Cache-Control': 'public, max-age=86400' } }, (error) => { if (error && !res.headersSent) res.status(404).end(); });
   });
   // Rutas del panel.
-  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad }) });
-  // Rutas de registro y sesion de Usuario.
-  registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen }) });
+  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento }) });
+  // Rutas de registro y sesion de Usuario; TSK-118: incluye el canje publico del codigo si hay servicio de restablecimiento.
+  registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento }) });
   // TSK-086 (E17): registra POST /api/cotizaciones solo si se entrego la composicion de cotizaciones.
   if (cotizaciones !== undefined) {
     // Servicio con la clave y la duracion recibidas; si faltan, cada solicitud responde 503 no_disponible.

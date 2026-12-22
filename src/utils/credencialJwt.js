@@ -79,6 +79,22 @@ export function leerClavesJwt(entorno) {
   return Object.freeze({ usuario: usuario === undefined ? undefined : Buffer.from(usuario, 'utf8'), admin: admin === undefined ? undefined : Buffer.from(admin, 'utf8') });
 }
 
+// TSK-118: lee RESTABLECIMIENTO_CLAVE, la clave con la que se firman los códigos de restablecimiento asistido (RF-010, RF-191).
+// Debe ser texto de al menos 32 caracteres Unicode y distinta de REVOCACION_CLAVE, JWT_CLAVE_USUARIO y JWT_CLAVE_ADMIN; si no, falla cerrado con un mensaje fijo que no revela ningún valor.
+export function leerClaveRestablecimiento(entorno) {
+  // Toma la variable solo como propiedad propia, sin consultar propiedades heredadas.
+  const valor = leerVariable(entorno, 'RESTABLECIMIENTO_CLAVE');
+  // Lee las demás claves de la aplicación para exigir que ninguna se reutilice.
+  const otras = ['REVOCACION_CLAVE', 'JWT_CLAVE_USUARIO', 'JWT_CLAVE_ADMIN'].map((nombre) => leerVariable(entorno, nombre));
+  // Exige un texto con la longitud mínima en caracteres Unicode y distinto de cada una de las otras claves.
+  if (typeof valor !== 'string' || contarCaracteres(valor) < CARACTERES_MINIMOS_CLAVE_REVOCACION || otras.some((otra) => otra === valor)) {
+    // Mensaje fijo que no revela el valor recibido.
+    throw new TypeError('Configuración de restablecimiento no válida.');
+  }
+  // Entrega los bytes UTF-8 de la clave, que solo se usan como clave de HMAC.
+  return Buffer.from(valor, 'utf8');
+}
+
 // TSK-114: crea el calculador de huellas a partir de la clave de revocación; la clave queda encapsulada.
 export function crearCalculadorHuella(claveRevocacion) {
   // Exige una clave binaria de al menos 256 bits.

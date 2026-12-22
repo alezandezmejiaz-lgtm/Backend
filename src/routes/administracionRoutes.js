@@ -18,4 +18,6 @@ export function registrarRutasAdministracion({ app, express, controlador }) {
   app.patch('/api/admin/productos/:id', controlador.exigirAdministrador, corto, controlador.cambiarEstadoProducto);
   // TSK-116: verificacion de edad presencial; solo se registra si el controlador la ofrece, exige el permiso edad.verificar y no lee cuerpo.
   if (typeof controlador.verificarEdadCuenta === 'function') app.post('/api/admin/cuentas/:id/verificacion-edad', controlador.exigirVerificadorEdad, controlador.verificarEdadCuenta);
+  // TSK-118 (OP7): emision del codigo de restablecimiento; solo se registra si el controlador la ofrece, autoriza con el permiso reservado ANTES de leer el cuerpo y luego lee un cuerpo pequeno.
+  if (typeof controlador.emitirRestablecimiento === 'function') app.post('/api/admin/cuentas/:id/codigo-restablecimiento', controlador.exigirRestablecedor, corto, controlador.emitirRestablecimiento);
 }

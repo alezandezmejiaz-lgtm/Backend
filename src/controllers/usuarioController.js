@@ -7,8 +7,12 @@ import { origenDirecto } from '../utils/origenCliente.js';
 // Estado HTTP de cada resultado del registro.
 const ESTADOS_REGISTRO = Object.freeze({ entrada_invalida: 400, edad_no_permitida: 400, contrasena_debil: 400, correo_duplicado: 409, demasiados_intentos: 429 });
 
+// TSK-118: estado HTTP de cada resultado del canje del codigo de restablecimiento (OP8); todo fallo del codigo comparte un unico rechazo.
+const ESTADOS_RESTABLECIMIENTO = Object.freeze({ entrada_invalida: 400, contrasena_debil: 400, codigo_no_valido: 400, demasiados_intentos: 429 });
+
 // Crea los manejadores de Usuario; "resolverOrigen" es opcional y por defecto usa la direccion de la conexion directa.
-export function crearUsuarioController({ registro, sesion, resolverOrigen = origenDirecto }) {
+// TSK-118: "restablecimiento" es opcional; sin el no se expone el canje del codigo de restablecimiento.
+export function crearUsuarioController({ registro, sesion, resolverOrigen = origenDirecto, restablecimiento }) {
   // Direccion del cliente usada por los limitadores (TSK-112: la resuelve la dependencia recibida).
   const origenDe = resolverOrigen;
   // Envuelve un manejador asincrono con la respuesta de error.
@@ -34,6 +38,18 @@ export function crearUsuarioController({ registro, sesion, resolverOrigen = orig
       if (resultado === 'registrado') return res.status(201).json({ registrado: true });
       // Traduce el rechazo; cualquier otro resultado se informa como no disponible.
       return Object.hasOwn(ESTADOS_REGISTRO, resultado) ? res.status(ESTADOS_REGISTRO[resultado]).json({ error: resultado }) : res.status(503).json({ error: 'no_disponible' });
+    }),
+    // TSK-118 (OP8): canje publico del codigo; solo existe si se entrego el servicio de restablecimiento.
+    ...(restablecimiento === undefined ? {} : {
+      // Responde 200 {restablecido:true} o un unico rechazo; nunca devuelve el codigo, la contrasena ni credenciales.
+      restablecer: manejar(async (req, res) => {
+        // Delega todas las reglas en el servicio; el origen lo resuelve la dependencia recibida.
+        const { resultado } = await restablecimiento.restablecer(req.body, origenDe(req));
+        // Exito: no inicia sesion.
+        if (resultado === 'restablecido') return res.status(200).json({ restablecido: true });
+        // Traduce el rechazo; cualquier otro resultado se informa como no disponible.
+        return Object.hasOwn(ESTADOS_RESTABLECIMIENTO, resultado) ? res.status(ESTADOS_RESTABLECIMIENTO[resultado]).json({ error: resultado }) : res.status(503).json({ error: 'no_disponible' });
+      })
     }),
     // Inicio de sesion.
     iniciarSesion: manejar(async (req, res) => res.json(await sesion.iniciar(req.body, origenDe(req)))),

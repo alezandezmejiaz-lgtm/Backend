@@ -9,9 +9,13 @@ import { origenDirecto } from '../utils/origenCliente.js';
 // TSK-116: permiso de operacion que exige la verificacion de edad presencial (la fila en rol_permisos es un dato operativo que registra el propietario).
 const PERMISO_VERIFICAR_EDAD = 'edad.verificar';
 
+// TSK-118: permiso reservado que exige OP7 (emision del codigo de restablecimiento asistido); la fila en rol_permisos es un dato operativo que registra el propietario.
+const PERMISO_RESTABLECER = 'cuentas.acceso.restablecer';
+
 // Crea los manejadores del panel; "resolverOrigen" es opcional y por defecto usa la direccion de la conexion directa.
 // TSK-116: "verificacionEdad" es opcional; sin el no se exponen los manejadores de la verificacion de edad presencial.
-export function crearAdministracionController({ sesion, administracion, resolverOrigen = origenDirecto, verificacionEdad }) {
+// TSK-118: "restablecimiento" es opcional; sin el no se expone la emision del codigo de restablecimiento (OP7).
+export function crearAdministracionController({ sesion, administracion, resolverOrigen = origenDirecto, verificacionEdad, restablecimiento }) {
   // Responde errores esperados con su codigo y los demas sin detalles.
   const responderError = (res, error) => res.status(error?.estado ?? 503).json({ error: error?.codigo && error?.estado ? error.codigo : 'no_disponible' });
   // Envuelve un manejador asincrono con la respuesta de error.
@@ -78,6 +82,26 @@ export function crearAdministracionController({ sesion, administracion, resolver
       },
       // Registra la verificacion presencial de la cuenta de la ruta y responde 200 con {verificada, nueva}.
       verificarEdadCuenta: manejar(async (req, res) => res.status(200).json(await verificacionEdad.registrarPresencial({ idAdministrador: res.locals.usuario.id_usuario, idUsuario: req.params.id })))
+    }),
+    // TSK-118: solo si hay servicio de restablecimiento se exponen el middleware con permiso reservado y el manejador de OP7.
+    ...(restablecimiento === undefined ? {} : {
+      // Middleware que autoriza al Administrador con el permiso cuentas.acceso.restablecer antes de leer el cuerpo.
+      exigirRestablecedor: async (req, res, next) => {
+        // Comprueba sesion, estado, rol y permiso vigentes.
+        try {
+          // Guarda el administrador autorizado; el actor nunca proviene de la ruta ni del cuerpo.
+          res.locals.usuario = await sesion.autorizar(tokenDe(req), PERMISO_RESTABLECER);
+          // Continua con la lectura del cuerpo.
+          next();
+        } catch (error) {
+          // Registra solo el codigo tecnico de un fallo inesperado, sin valores.
+          if (!error?.estado) console.log(`Fallo interno: ${error?.original?.code ?? error?.name ?? 'error'}`);
+          // Deniega por defecto.
+          responderError(res, error);
+        }
+      },
+      // Emite el codigo y responde 201 con el codigo (unica respuesta que lo contiene), su vigencia y el vencimiento; la cabecera no-store la fija la aplicacion.
+      emitirRestablecimiento: manejar(async (req, res) => res.status(201).json(await restablecimiento.emitir({ idAdministrador: res.locals.usuario.id_usuario, idUsuario: req.params.id, entrada: req.body })))
     })
   });
 }
