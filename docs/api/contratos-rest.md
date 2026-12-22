@@ -1,5 +1,7 @@
 # Contratos REST — Backend (propuesta pendiente de aprobación por AG-007)
 
+**Nota (2026-12-22):** de la sección «Autenticación» (rutas /auth/*) quedan SUPERADOS únicamente las rutas y métodos contradictorios, a favor de las rutas reales /api/usuarios/* y /api/admin/sesion adoptadas por docs/modulos/M1/1.1.3-contratos-de-identidad.md. Los demás aspectos de esa sección (nombres de campos, respuestas, errores, límites, vigencia y revocación) no se deciden aquí y siguen pendientes según la sección 4 de ese documento. El resto de este archivo no se modifica.
+
 Base: `/api`. Cuerpos y respuestas en JSON. Las rutas protegidas requieren `Authorization: Bearer <token>`.
 Las respuestas de `/auth`, `/catalogo` y `/admin` llevan `Cache-Control: no-store`.
 
