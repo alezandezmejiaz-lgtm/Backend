@@ -52,8 +52,28 @@ import { registrarRutasPedidoConsulta } from '../routes/pedidoConsultaRoutes.js'
 // Servicio de solo lectura de pedidos.
 import { crearPedidoConsultaService } from '../services/pedidoConsultaService.js';
 
+// TSK-116 (DEC03 opcion A): servicio de verificacion de edad presencial respaldado por auditorias.
+import { crearVerificacionEdadService } from '../services/verificacionEdadService.js';
+
 // TSK-112 (RNF-080): resolvedor del origen real del cliente y lectura de su configuracion.
 import { crearResolvedorOrigen, leerConfiguracionOrigen } from '../utils/origenCliente.js';
+
+// TSK-116-C1: segmento de ruta que es un entero (con signo opcional), es decir, un identificador de cuenta, pedido o producto.
+const SEGMENTO_NUMERICO = /^[+-]?\d+$/;
+
+// TSK-116-C1: devuelve la ruta para el registro del servidor sustituyendo por ':id' cada segmento que sea un entero, incluso si llega codificado (%32).
+// Asi el registro no contiene identificadores vinculables a una persona, tampoco en respuestas 401 o 403; el resto de la ruta no cambia.
+export function rutaParaRegistro(ruta) {
+  // Separa la ruta en segmentos, trabaja cada uno por separado y vuelve a unirlos con la barra.
+  return String(ruta).split('/').map((segmento) => {
+    // Declara la forma decodificada del segmento, que por defecto es el propio segmento.
+    let decodificado = segmento;
+    // Un porcentaje mal formado lanza URIError: en ese caso se compara el segmento tal cual.
+    try { decodificado = decodeURIComponent(segmento); } catch { /* sin decodificar: se mantiene el segmento original */ }
+    // Un entero se sustituye por el marcador; cualquier otro segmento se conserva.
+    return SEGMENTO_NUMERICO.test(decodificado) ? ':id' : segmento;
+  }).join('/');
+}
 
 // Rutas de imagen incluidas en la aplicacion Android.
 const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
@@ -65,6 +85,7 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 // TSK-091: "pedidosConsulta" es opcional; sin el no se registran las consultas E2, E3, E6 y E7 (solo lectura).
 // TSK-112: "entorno" es opcional (por defecto process.env); CONFIAR_CLOUDFLARE y CLOUDFLARE_RANGOS definen el origen del cliente y una configuracion invalida hace fallar la composicion.
 // TSK-114-C1: "entorno" puede traer JWT_CLAVE_USUARIO y JWT_CLAVE_ADMIN (minimo 32 caracteres Unicode cada una, distintas entre si y de REVOCACION_CLAVE) para firmar con claves estables; ausentes, cada una es aleatoria por proceso.
+// TSK-116: "repositorios.edad" es opcional (lecturas buscarUsuarioDestino y existeVerificacionPresencial); con el se registra POST /api/admin/cuentas/:id/verificacion-edad (permiso edad.verificar) y, si no se inyecta otro, su puerto verificarEdad alimenta pedidos y pedidosAdmin; sin el todo pedido real sigue bloqueado.
 // TSK-114: "entorno" debe traer REVOCACION_CLAVE (minimo 32 caracteres Unicode); sin ella la composicion falla cerrada. "repositorios.identidades" debe exponer buscarHashPorId y "repositorios.altas" existeSesionCerrada.
 export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, entorno = process.env }) {
   // TSK-112: falla cerrada; sin CONFIAR_CLOUDFLARE='true' el origen es siempre la conexion directa y las cabeceras no se leen.
@@ -107,6 +128,8 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const sesionUsuario = crearSesionUsuarioService({ cuentaRepository: repositorios.cuentas, identidadRepository: repositorios.identidades, credenciales: credencialesUsuario, limitador: nuevoLimitador(), auditar, verificarContrasena, hashReferencia: hashReferenciaUsuario, calcularHuella, registrarCierre, existeCierre });
   // Registro de laboratorio habilitado por decision del propietario (TSK-077).
   const registro = crearRegistroService({ laboratorio: { ahora: () => Date.now(), generarHash, enTransaccion, limitador: nuevoLimitador(), crearUsuario: (datos, opciones) => repositorios.registro.crearUsuario(datos, opciones), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) } });
+  // TSK-116: servicio de verificacion de edad presencial; solo existe si se entregaron sus lecturas, y su escritura usa la auditoria y la transaccion de la composicion.
+  const verificacionEdad = repositorios.edad === undefined ? undefined : crearVerificacionEdadService({ repositorio: repositorios.edad, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   // Aplicacion HTTP.
   const app = express();
   // No anuncia la tecnologia.
@@ -145,8 +168,8 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   app.use((req, res, next) => {
     // Sin cache ni deteccion de tipos.
     res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-    // Registra metodo, ruta y estado, sin parametros ni cabeceras.
-    res.on('finish', () => console.log(`${req.method} ${req.path} -> ${res.statusCode}`));
+    // Registra metodo, ruta y estado, sin parametros de consulta ni cabeceras; TSK-116-C1: los segmentos numericos de la ruta (identificadores) se registran como ':id'.
+    res.on('finish', () => console.log(`${req.method} ${rutaParaRegistro(req.path)} -> ${res.statusCode}`));
     // Rechaza el exceso de solicitudes.
     if (limitador.registrarVolumen(resolverOrigen(req)) !== 'admitido') return res.status(429).json({ error: req.path.startsWith('/api/usuarios/') ? 'demasiados_intentos' : 'demasiadas_solicitudes' });
     // Continua.
@@ -186,7 +209,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     return res.sendFile(join(almacen.carpeta, req.params.nombre), { cacheControl: false, headers: { 'Cache-Control': 'public, max-age=86400' } }, (error) => { if (error && !res.headersSent) res.status(404).end(); });
   });
   // Rutas del panel.
-  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen }) });
+  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad }) });
   // Rutas de registro y sesion de Usuario.
   registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen }) });
   // TSK-086 (E17): registra POST /api/cotizaciones solo si se entrego la composicion de cotizaciones.
@@ -221,8 +244,8 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       enTransaccion,
       // Reloj del servidor en segundos UTC, sustituible en pruebas.
       ahoraSegundos: pedidos.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)),
-      // Puerto de verificacion de edad: ausente en la composicion real, por lo que los pedidos reales quedan bloqueados.
-      verificarEdad: pedidos.verificarEdad,
+      // Puerto de verificacion de edad: el recibido o, si existe, el del servicio de verificacion presencial; sin ninguno los pedidos reales quedan bloqueados.
+      verificarEdad: pedidos.verificarEdad ?? verificacionEdad?.verificarEdad,
       // Puerto de push, invocado solo despues del COMMIT; ausente si no hay proveedor aprobado.
       notificarPush: pedidos.notificarPush,
       // Maximo de intentos ante interbloqueo; undefined usa el valor provisional del servicio.
@@ -244,8 +267,8 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       enTransaccion,
       // Reloj del servidor en segundos UTC, sustituible en pruebas.
       ahoraSegundos: pedidosAdmin.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)),
-      // Puerto de verificacion de edad: ausente en la composicion real, por lo que la confirmacion real queda bloqueada.
-      verificarEdad: pedidosAdmin.verificarEdad,
+      // Puerto de verificacion de edad: el recibido o, si existe, el del servicio de verificacion presencial; sin ninguno la confirmacion real queda bloqueada.
+      verificarEdad: pedidosAdmin.verificarEdad ?? verificacionEdad?.verificarEdad,
       // Puerto de push, invocado solo despues del COMMIT; ausente si no hay proveedor aprobado.
       notificarPush: pedidosAdmin.notificarPush,
       // Maximo de intentos ante interbloqueo; undefined usa el valor provisional del servicio.

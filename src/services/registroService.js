@@ -15,7 +15,8 @@ const MAXIMO_CONTRASENA = 128;
 const DESFASE_ECUADOR_MS = 5 * 60 * 60 * 1000;
 
 // Indica si la fecha AAAA-MM-DD ya cumplio la edad minima en el dia actual de Ecuador.
-function cumpleEdadMinima(fechaNacimiento, instanteMs) {
+// TSK-116: se exporta para que la verificacion de edad presencial aplique exactamente el mismo calculo sin duplicarlo.
+export function cumpleEdadMinima(fechaNacimiento, instanteMs) {
   // Obtiene el dia local de Ecuador como texto AAAA-MM-DD.
   const hoy = new Date(instanteMs - DESFASE_ECUADOR_MS).toISOString().slice(0, 10);
   // Calcula la ultima fecha de nacimiento admitida restando los anios al dia actual.
@@ -62,6 +63,8 @@ export function crearRegistroService({ laboratorio } = {}) {
         const fecha = new Date(laboratorio.ahora());
         // Deja constancia de los limites de la aceptacion y de la edad, sin datos personales.
         await laboratorio.crearAuditoria({ id_usuario, accion: 'registrar_usuario', entidad: 'usuarios', id_registro: id_usuario, fecha, created_at: fecha, detalle: { terminos: 'sin_texto_aprobado', edad: 'declarada' } }, transaction);
+        // TSK-116 (DERCAS 14.2): deja constancia del resultado de la comprobacion de edad aceptada en la misma transaccion del alta; el detalle no lleva la fecha de nacimiento.
+        await laboratorio.crearAuditoria({ id_usuario, accion: 'verificacion_edad_registro', entidad: 'usuarios', id_registro: id_usuario, fecha, created_at: fecha, detalle: { resultado: 'verificada', metodo: 'fecha_declarada' } }, transaction);
       });
       // La transaccion quedo confirmada.
       return { resultado: 'registrado' };

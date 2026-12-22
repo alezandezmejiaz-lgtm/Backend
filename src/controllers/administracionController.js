@@ -6,8 +6,12 @@ const tokenDe = (req) => /^Bearer ([A-Za-z0-9._-]{20,2000})$/.exec(req.headers.a
 // TSK-112: origen por defecto, igual al comportamiento anterior (direccion de la conexion directa).
 import { origenDirecto } from '../utils/origenCliente.js';
 
+// TSK-116: permiso de operacion que exige la verificacion de edad presencial (la fila en rol_permisos es un dato operativo que registra el propietario).
+const PERMISO_VERIFICAR_EDAD = 'edad.verificar';
+
 // Crea los manejadores del panel; "resolverOrigen" es opcional y por defecto usa la direccion de la conexion directa.
-export function crearAdministracionController({ sesion, administracion, resolverOrigen = origenDirecto }) {
+// TSK-116: "verificacionEdad" es opcional; sin el no se exponen los manejadores de la verificacion de edad presencial.
+export function crearAdministracionController({ sesion, administracion, resolverOrigen = origenDirecto, verificacionEdad }) {
   // Responde errores esperados con su codigo y los demas sin detalles.
   const responderError = (res, error) => res.status(error?.estado ?? 503).json({ error: error?.codigo && error?.estado ? error.codigo : 'no_disponible' });
   // Envuelve un manejador asincrono con la respuesta de error.
@@ -55,5 +59,25 @@ export function crearAdministracionController({ sesion, administracion, resolver
     crearProducto: manejar(async (req, res) => res.status(201).json(await administracion.crearProducto(req.body, res.locals.usuario.id_usuario))),
     // Responde 200 con el estado resultante del producto cuyo identificador llega en la ruta (RF-127).
     cambiarEstadoProducto: manejar(async (req, res) => res.json(await administracion.cambiarEstadoProducto(req.params.id, req.body, res.locals.usuario.id_usuario))),
+    // TSK-116: solo si hay servicio de verificacion de edad se exponen el middleware con permiso y el manejador.
+    ...(verificacionEdad === undefined ? {} : {
+      // Middleware que autoriza al Administrador con el permiso edad.verificar; la ruta no lleva cuerpo.
+      exigirVerificadorEdad: async (req, res, next) => {
+        // Comprueba sesion, estado, rol y permiso vigentes.
+        try {
+          // Guarda el administrador autorizado; el actor nunca proviene de la ruta ni del cuerpo.
+          res.locals.usuario = await sesion.autorizar(tokenDe(req), PERMISO_VERIFICAR_EDAD);
+          // Continua.
+          next();
+        } catch (error) {
+          // Registra solo el codigo tecnico de un fallo inesperado, sin valores.
+          if (!error?.estado) console.log(`Fallo interno: ${error?.original?.code ?? error?.name ?? 'error'}`);
+          // Deniega por defecto.
+          responderError(res, error);
+        }
+      },
+      // Registra la verificacion presencial de la cuenta de la ruta y responde 200 con {verificada, nueva}.
+      verificarEdadCuenta: manejar(async (req, res) => res.status(200).json(await verificacionEdad.registrarPresencial({ idAdministrador: res.locals.usuario.id_usuario, idUsuario: req.params.id })))
+    })
   });
 }

@@ -309,8 +309,10 @@ test('las credenciales, el cuerpo y los mensajes internos no aparecen en los reg
   assert.equal((await pedir('POST', RUTA, { cuerpo: { campo_privado: 'dato-privado' }, token })).estado, 400);
   // Cede un turno para el cierre de las respuestas y el aviso.
   await new Promise((resolver) => setImmediate(resolver));
-  // Hubo un registro de acceso con método, ruta y estado.
-  assert.equal(registros.some((linea) => linea.includes(`POST ${RUTA} -> 200`)), true);
+  // Hubo un registro de acceso con método, ruta y estado; TSK-116-C1: el identificador numérico del pedido se registra como ':id'.
+  assert.equal(registros.some((linea) => linea.includes('POST /api/admin/pedidos/:id/confirmacion -> 200')), true);
+  // TSK-116-C1: ningún registro contiene la ruta con el identificador real del pedido.
+  assert.equal(registros.some((linea) => linea.includes(RUTA)), false);
   // Ningún registro contiene secretos.
   for (const linea of registros) for (const secreto of [token, CLAVE_ADMIN, 'secreto-interno', 'push-secreto', 'dato-privado', 'campo_privado']) assert.equal(linea.includes(secreto), false);
 });
