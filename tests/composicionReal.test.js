@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import express from 'express';
+import mysql2 from 'mysql2';
+import { Sequelize } from 'sequelize';
+
+import { arrancarServidor, construirOpcionesComposicion, validarClavesEntorno } from '../scripts/arranqueServidor.js';
+import { componerServidorLocal } from '../src/config/composicionAdministracion.js';
+import { abrirServidorLocal } from './dobles/servidorLocal.js';
+
+const MENSAJE_REVOCACION = 'Configuración de revocación incompleta.';
+const MENSAJE_JWT = 'Configuración de claves JWT no válida.';
+const MENSAJE_RESTABLECIMIENTO = 'Configuración de restablecimiento no válida.';
+const VARIABLES = ['REVOCACION_CLAVE', 'JWT_CLAVE_USUARIO', 'JWT_CLAVE_ADMIN', 'RESTABLECIMIENTO_CLAVE'];
+
+const clave = () => randomBytes(24).toString('hex');
+const entornoCompleto = () => ({ REVOCACION_CLAVE: clave(), JWT_CLAVE_USUARIO: clave(), JWT_CLAVE_ADMIN: clave(), RESTABLECIMIENTO_CLAVE: clave() });
+
+function instanciaSinConexion() {
+  const sequelize = new Sequelize({ dialect: 'mysql', dialectModule: mysql2, logging: false });
+  const prohibida = async () => { throw new Error('conexion prohibida en pruebas'); };
+  sequelize.connectionManager.getConnection = prohibida;
+  sequelize.authenticate = prohibida;
+  return sequelize;
+}
+
+async function conVariables(variables, trabajo) {
+  const anteriores = Object.fromEntries(VARIABLES.map((nombre) => [nombre, process.env[nombre]]));
+  for (const nombre of VARIABLES) delete process.env[nombre];
+  Object.assign(process.env, variables);
+  try {
+    return await trabajo();
+  } finally {
+    for (const nombre of VARIABLES) {
+      if (anteriores[nombre] === undefined) delete process.env[nombre];
+      else process.env[nombre] = anteriores[nombre];
+    }
+  }
+}
+
+const funciones = (objeto, nombres) => nombres.every((nombre) => typeof objeto?.[nombre] === 'function');
+
+test('el arranque real construye con los modelos Sequelize los repositorios de edad, restablecimiento y revocación', async () => {
+  const sequelize = instanciaSinConexion();
+  try {
+    const { repositorios } = await construirOpcionesComposicion({ sequelize, entorno: {} });
+    assert.equal(funciones(repositorios.edad, ['buscarUsuarioDestino', 'existeVerificacionPresencial']), true);
+    assert.equal(funciones(repositorios.restablecimiento, ['leerCuentaParaRestablecer', 'leerUltimaEmision', 'actualizarPasswordHash']), true);
+    assert.equal(funciones(repositorios.identidades, ['buscarIdentidadPorId', 'buscarHashPorId']), true);
+    assert.equal(funciones(repositorios.altas, ['crearAuditoria', 'existeSesionCerrada']), true);
+    assert.equal(funciones(repositorios.cuentas, ['buscarCuentaPorCorreo']), true);
+    assert.equal(funciones(repositorios.permisos, ['codigosDeRol']), true);
+    assert.equal(funciones(repositorios.registro, ['crearUsuario']), true);
+    assert.equal(funciones(repositorios.cuentasAdmin, ['listarCuentas', 'buscarCuenta', 'bloquearAdministradoresActivos', 'leerCuentaBloqueada', 'cambiarRol', 'cambiarEstado', 'crearCuentaAdministrativa', 'listarPermisosDeRol', 'bloquearRol', 'buscarPermiso', 'existeAsignacion', 'retirarAsignacion']), true);
+    assert.equal(funciones(repositorios.perfilUsuario, ['leerPerfil', 'leerCuentaBloqueada', 'actualizarPasswordHash', 'actualizarPerfil']), true);
+    assert.deepEqual(Object.keys(repositorios).sort(), ['altas', 'cuentas', 'cuentasAdmin', 'edad', 'identidades', 'listados', 'perfilUsuario', 'permisos', 'registro', 'restablecimiento']);
+  } finally {
+    await sequelize.close();
+  }
+});
+
+test('la composición real expone las rutas de edad, restablecimiento y canje sin abrir ninguna conexión', async (t) => {
+  const sequelize = instanciaSinConexion();
+  t.after(() => sequelize.close());
+  const opciones = await construirOpcionesComposicion({ sequelize, entorno: {} });
+  const app = await componerServidorLocal({ express, ...opciones, entorno: entornoCompleto() });
+  const servidor = await abrirServidorLocal(app, t);
+  const pedir = async (method, ruta, cuerpo) => {
+    const r = await fetch(`http://127.0.0.1:${servidor.address().port}${ruta}`, { method, headers: cuerpo ? { 'Content-Type': 'application/json' } : {}, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+    const texto = await r.text();
+    return [r.status, texto ? JSON.parse(texto) : null];
+  };
+  assert.deepEqual(await pedir('POST', '/api/admin/cuentas/2/verificacion-edad'), [401, { error: 'sesion_no_valida' }]);
+  assert.deepEqual(await pedir('POST', '/api/admin/cuentas/2/codigo-restablecimiento', { identidad_verificada: true, contrasena_actual: 'x' }), [401, { error: 'sesion_no_valida' }]);
+  assert.deepEqual(await pedir('POST', '/api/usuarios/restablecimiento', { correo: 'a@example.test' }), [400, { error: 'entrada_invalida' }]);
+  const rutasCuentas = [['GET', '/api/admin/cuentas'], ['GET', '/api/admin/cuentas/3'], ['POST', '/api/admin/cuentas', { nombre_completo: 'N', correo: 'n@example.test', contrasena_actual: 'x' }], ['PATCH', '/api/admin/cuentas/3/rol', { rol: 'Usuario', contrasena_actual: 'x' }], ['PATCH', '/api/admin/cuentas/3/estado', { estado: 'inactivo' }], ['GET', '/api/admin/roles/Administrador/permisos'], ['PUT', '/api/admin/roles/Administrador/permisos/cuentas.consultar', { asignado: false, contrasena_actual: 'x' }]];
+  for (const [metodo, ruta, cuerpo] of rutasCuentas) assert.deepEqual(await pedir(metodo, ruta, cuerpo), [401, { error: 'sesion_no_valida' }], `${metodo} ${ruta}`);
+  assert.deepEqual(await pedir('PUT', '/api/usuarios/contrasena', { contrasena_actual: 'x', contrasena_nueva: 'y' }), [401, { error: 'sesion_no_valida' }]);
+  assert.deepEqual(await pedir('PATCH', '/api/usuarios/perfil', { nombre_completo: 'N' }), [401, { error: 'sesion_no_valida' }]);
+  assert.deepEqual(await pedir('POST', '/api/admin/cuentas/2/otra-ruta'), [404, { error: 'no_encontrado' }]);
+  assert.deepEqual(await pedir('GET', '/api/usuarios/perfil'), [401, { error: 'sesion_no_valida' }]);
+});
+
+test('sin RESTABLECIMIENTO_CLAVE, con una clave corta o repetida, o sin las claves de revocación o JWT válidas, la composición falla cerrada con mensaje fijo y sin mostrar valores', async () => {
+  const sequelize = instanciaSinConexion();
+  try {
+    const opciones = await construirOpcionesComposicion({ sequelize, entorno: {} });
+    const base = entornoCompleto();
+    const repetida = clave();
+    const casos = [
+      [{ ...base, RESTABLECIMIENTO_CLAVE: undefined }, MENSAJE_RESTABLECIMIENTO],
+      [{ ...base, RESTABLECIMIENTO_CLAVE: 'corta-secreta' }, MENSAJE_RESTABLECIMIENTO],
+      [{ ...base, RESTABLECIMIENTO_CLAVE: base.REVOCACION_CLAVE }, MENSAJE_RESTABLECIMIENTO],
+      [{ ...base, RESTABLECIMIENTO_CLAVE: base.JWT_CLAVE_ADMIN }, MENSAJE_RESTABLECIMIENTO],
+      [{ ...base, JWT_CLAVE_USUARIO: repetida, JWT_CLAVE_ADMIN: repetida }, MENSAJE_JWT],
+      [{ ...base, JWT_CLAVE_ADMIN: 'corta-secreta' }, MENSAJE_JWT],
+      [{ ...base, REVOCACION_CLAVE: undefined }, MENSAJE_REVOCACION],
+      [{ ...base, REVOCACION_CLAVE: 'corta-secreta' }, MENSAJE_REVOCACION]
+    ];
+    for (const [entorno, mensaje] of casos) {
+      const error = await componerServidorLocal({ express, ...opciones, entorno }).then(() => null, (e) => e);
+      assert.deepEqual([error?.name, error?.message], ['TypeError', mensaje]);
+      for (const valor of Object.values(entorno)) if (typeof valor === 'string') assert.equal(error.message.includes(valor), false);
+    }
+  } finally {
+    await sequelize.close();
+  }
+});
+
+test('validarClavesEntorno acepta el entorno completo y falla cerrada con mensajes fijos', () => {
+  assert.doesNotThrow(() => validarClavesEntorno(entornoCompleto()));
+  assert.doesNotThrow(() => validarClavesEntorno({ REVOCACION_CLAVE: clave(), RESTABLECIMIENTO_CLAVE: clave() }));
+  const base = entornoCompleto();
+  const repetida = clave();
+  const casos = [
+    [{}, MENSAJE_REVOCACION],
+    [{ ...base, REVOCACION_CLAVE: 'corta' }, MENSAJE_REVOCACION],
+    [{ ...base, JWT_CLAVE_USUARIO: 'corta' }, MENSAJE_JWT],
+    [{ ...base, JWT_CLAVE_USUARIO: repetida, JWT_CLAVE_ADMIN: repetida }, MENSAJE_JWT],
+    [{ ...base, RESTABLECIMIENTO_CLAVE: undefined }, MENSAJE_RESTABLECIMIENTO],
+    [{ ...base, RESTABLECIMIENTO_CLAVE: base.JWT_CLAVE_USUARIO }, MENSAJE_RESTABLECIMIENTO],
+    [{ ...base, RESTABLECIMIENTO_CLAVE: base.REVOCACION_CLAVE }, MENSAJE_RESTABLECIMIENTO]
+  ];
+  for (const [entorno, mensaje] of casos) assert.throws(() => validarClavesEntorno(entorno), { name: 'TypeError', message: mensaje });
+});
+
+test('arrancarServidor sin las claves del entorno falla cerrado antes de crear evidencias, pedir la clave de MySQL o conectar', async () => {
+  const carpeta = fileURLToPath(new URL('../../.evidencias/TSK-119-claves', import.meta.url));
+  const existiaAntes = existsSync(carpeta);
+  const casos = [
+    [{}, MENSAJE_REVOCACION],
+    [{ REVOCACION_CLAVE: clave() }, MENSAJE_RESTABLECIMIENTO],
+    [{ REVOCACION_CLAVE: clave(), RESTABLECIMIENTO_CLAVE: 'corta' }, MENSAJE_RESTABLECIMIENTO]
+  ];
+  for (const [variables, mensaje] of casos) {
+    await conVariables(variables, async () => {
+      await assert.rejects(arrancarServidor({ nombreLog: 'TSK-119-claves' }), { name: 'TypeError', message: mensaje });
+    });
+  }
+  assert.equal(existsSync(carpeta), existiaAntes);
+});
+
+test('el arranque común valida las claves antes de crear evidencias y de pedir la clave de MySQL, sin imprimir sus valores, y el launcher real no cambia', () => {
+  const comun = readFileSync(fileURLToPath(new URL('../scripts/arranqueServidor.js', import.meta.url)), 'utf8');
+  const real = readFileSync(fileURLToPath(new URL('../scripts/servidorCatalogo.js', import.meta.url)), 'utf8');
+  const validacion = comun.indexOf('validarClavesEntorno(process.env);');
+  assert.equal(validacion > 0, true);
+  assert.equal(validacion < comun.indexOf('mkdirSync(CARPETA_LOG'), true);
+  assert.equal(validacion < comun.indexOf('await leerContrasenaOculta'), true);
+  assert.equal(/console\.log\([^)]*(REVOCACION_CLAVE|RESTABLECIMIENTO_CLAVE|JWT_CLAVE)/.test(comun), false);
+  assert.equal(/anotar\([^)]*(REVOCACION_CLAVE|RESTABLECIMIENTO_CLAVE|JWT_CLAVE)/.test(comun), false);
+  assert.match(real, /await arrancarServidor\(\);/);
+});

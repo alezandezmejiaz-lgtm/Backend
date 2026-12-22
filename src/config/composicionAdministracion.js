@@ -58,6 +58,7 @@ import { crearVerificacionEdadService } from '../services/verificacionEdadServic
 // TSK-118: servicio de recuperacion asistida (emision OP7 y canje OP8) y su codigo firmado sin estado.
 import { crearRestablecimientoService } from '../services/restablecimientoService.js';
 import { crearCuentasAdminService } from '../services/cuentasAdminService.js';
+import { crearPerfilUsuarioService } from '../services/perfilUsuarioService.js';
 // TSK-118: emisor y verificador del codigo de restablecimiento.
 import { crearCodigoRestablecimiento } from '../utils/codigoRestablecimiento.js';
 
@@ -135,12 +136,14 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const hashReferenciaUsuario = await crearHashReferencia();
   // JWT de Usuario con clave y audiencia propias: no sirve en el panel ni a la inversa. Usa JWT_CLAVE_USUARIO si esta configurada; sin ella, clave aleatoria por proceso (un reinicio invalida las sesiones).
   const credencialesUsuario = crearCredencialJwt({ clave: clavesJwt.usuario ?? randomBytes(32), emisor: 'currinchero-local', audiencia: 'currinchero-usuario', duracionesSegundos: { Usuario: 1800, Administrador: 1800 }, ahoraSegundos: () => Math.floor(Date.now() / 1000) });
+  const limitadorUsuario = nuevoLimitador();
   // Sesion de Usuario con intentos separados de los del Administrador.
-  const sesionUsuario = crearSesionUsuarioService({ cuentaRepository: repositorios.cuentas, identidadRepository: repositorios.identidades, credenciales: credencialesUsuario, limitador: nuevoLimitador(), auditar, verificarContrasena, hashReferencia: hashReferenciaUsuario, calcularHuella, registrarCierre, existeCierre });
+  const sesionUsuario = crearSesionUsuarioService({ cuentaRepository: repositorios.cuentas, identidadRepository: repositorios.identidades, credenciales: credencialesUsuario, limitador: limitadorUsuario, auditar, verificarContrasena, hashReferencia: hashReferenciaUsuario, calcularHuella, registrarCierre, existeCierre });
   // Registro de laboratorio habilitado por decision del propietario (TSK-077).
   const registro = crearRegistroService({ laboratorio: { ahora: () => Date.now(), generarHash, enTransaccion, limitador: nuevoLimitador(), crearUsuario: (datos, opciones) => repositorios.registro.crearUsuario(datos, opciones), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) } });
   // TSK-116: servicio de verificacion de edad presencial; solo existe si se entregaron sus lecturas, y su escritura usa la auditoria y la transaccion de la composicion.
   const verificacionEdad = repositorios.edad === undefined ? undefined : crearVerificacionEdadService({ repositorio: repositorios.edad, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
+  const servicioPerfilUsuario = repositorios.perfilUsuario === undefined ? undefined : crearPerfilUsuarioService({ repositorio: repositorios.perfilUsuario, identidadRepository: repositorios.identidades, verificarContrasena, generarHash, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t), limitador: limitadorUsuario });
   const limitadorReautenticacionAdmin = repositorios.cuentasAdmin === undefined && repositorios.restablecimiento === undefined ? undefined : crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 5, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   const servicioCuentasAdmin = repositorios.cuentasAdmin === undefined ? undefined : crearCuentasAdminService({ repositorio: repositorios.cuentasAdmin, autorizarPermisos: sesion.autorizarPermisos, identidadRepository: repositorios.identidades, verificarContrasena, generarHash, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t), limitadorReautenticacion: limitadorReautenticacionAdmin });
   // TSK-118: servicio de recuperacion asistida; solo existe con los repositorios inyectados, y sin el no cambia el comportamiento actual.
@@ -188,7 +191,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     // La respuesta depende del origen recibido.
     res.set('Vary', 'Origin');
     // Autoriza exclusivamente el origen de Capacitor.
-    if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': 'GET,POST,DELETE', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
+    if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': repositorios.perfilUsuario === undefined ? 'GET,POST,DELETE' : 'GET,POST,PUT,PATCH,DELETE', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
     // La preflight termina sin cuerpo ni credenciales.
     if (req.method === 'OPTIONS') return res.set('Cache-Control', 'no-store').status(204).end();
     // Continua.
@@ -260,7 +263,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   // Rutas del panel.
   registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin }) });
   // Rutas de registro y sesion de Usuario; TSK-118: incluye el canje publico del codigo si hay servicio de restablecimiento.
-  registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento }) });
+  registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento, perfilUsuario: servicioPerfilUsuario }) });
   // TSK-086 (E17): registra POST /api/cotizaciones solo si se entrego la composicion de cotizaciones.
   if (cotizaciones !== undefined) {
     // Servicio con la clave y la duracion recibidas; si faltan, cada solicitud responde 503 no_disponible.

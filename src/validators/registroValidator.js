@@ -23,7 +23,7 @@ const FORMATO_FECHA = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const CARACTER_DE_CONTROL = /\p{Cc}/u;
 
 // Decide si valor puede guardarse en una columna de texto de como máximo "maximo" caracteres.
-function esTextoDeColumna(valor, maximo) {
+export function esTextoDeColumna(valor, maximo) {
   // Un carácter ocupa una o dos unidades UTF-16: más del doble no cabe y se descarta sin recorrerlo.
   if (typeof valor !== 'string' || valor.length > maximo * 2) return false;
   // Un sustituto suelto se alteraría al codificar en UTF-8; un control no es un dato legítimo.

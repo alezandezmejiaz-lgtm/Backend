@@ -12,7 +12,7 @@ const ESTADOS_RESTABLECIMIENTO = Object.freeze({ entrada_invalida: 400, contrase
 
 // Crea los manejadores de Usuario; "resolverOrigen" es opcional y por defecto usa la direccion de la conexion directa.
 // TSK-118: "restablecimiento" es opcional; sin el no se expone el canje del codigo de restablecimiento.
-export function crearUsuarioController({ registro, sesion, resolverOrigen = origenDirecto, restablecimiento }) {
+export function crearUsuarioController({ registro, sesion, resolverOrigen = origenDirecto, restablecimiento, perfilUsuario }) {
   // Direccion del cliente usada por los limitadores (TSK-112: la resuelve la dependencia recibida).
   const origenDe = resolverOrigen;
   // Envuelve un manejador asincrono con la respuesta de error.
@@ -51,10 +51,27 @@ export function crearUsuarioController({ registro, sesion, resolverOrigen = orig
         return Object.hasOwn(ESTADOS_RESTABLECIMIENTO, resultado) ? res.status(ESTADOS_RESTABLECIMIENTO[resultado]).json({ error: resultado }) : res.status(503).json({ error: 'no_disponible' });
       })
     }),
+    ...(perfilUsuario === undefined ? {} : {
+      autenticarUsuario: async (req, res, next) => {
+        try {
+          res.locals.usuario = await sesion.autorizar(tokenDe(req));
+          next();
+        } catch (error) {
+          if (!error?.estado) console.log(`Fallo interno: ${error?.name ?? 'error'}`);
+          res.status(error?.estado ?? 503).json({ error: error?.estado ? error.codigo : 'no_disponible' });
+        }
+      },
+      cambiarContrasena: manejar(async (req, res) => res.status(200).json(await perfilUsuario.cambiarContrasena(res.locals.usuario, req.body, origenDe(req)))),
+      actualizarPerfil: manejar(async (req, res) => res.status(200).json(await perfilUsuario.actualizarPerfil(res.locals.usuario, req.body)))
+    }),
     // Inicio de sesion.
     iniciarSesion: manejar(async (req, res) => res.json(await sesion.iniciar(req.body, origenDe(req)))),
     // Perfil de la sesion vigente.
-    perfil: manejar(async (req, res) => res.json(await sesion.perfil(tokenDe(req)))),
+    perfil: manejar(async (req, res) => {
+      if (perfilUsuario === undefined) return res.json(await sesion.perfil(tokenDe(req)));
+      const usuario = await sesion.identificarPerfil(tokenDe(req));
+      return res.json(await perfilUsuario.leerPerfil(usuario));
+    }),
     // Cierre de sesion.
     cerrarSesion: manejar(async (req, res) => {
       // Revoca la credencial recibida.
