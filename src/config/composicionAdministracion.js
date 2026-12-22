@@ -12,7 +12,7 @@ import { crearSesionAdminService } from '../services/sesionAdminService.js';
 // Registro de categorias y productos.
 import { crearAdministracionService } from '../services/administracionService.js';
 // Emision y verificacion de JWT.
-import { crearCredencialJwt } from '../utils/credencialJwt.js';
+import { crearCalculadorHuella, crearCredencialJwt, leerClaveRevocacion, leerClavesJwt } from '../utils/credencialJwt.js';
 // Limitador de intentos y volumen.
 import { crearLimitadorIntentos } from '../utils/limitadorIntentos.js';
 // Argon2id.
@@ -64,15 +64,21 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 // TSK-088: "pedidosAdmin" es opcional; sin el no se registra E8. Sin "verificarEdad" toda confirmación real queda bloqueada (RF-264, DP-17).
 // TSK-091: "pedidosConsulta" es opcional; sin el no se registran las consultas E2, E3, E6 y E7 (solo lectura).
 // TSK-112: "entorno" es opcional (por defecto process.env); CONFIAR_CLOUDFLARE y CLOUDFLARE_RANGOS definen el origen del cliente y una configuracion invalida hace fallar la composicion.
+// TSK-114-C1: "entorno" puede traer JWT_CLAVE_USUARIO y JWT_CLAVE_ADMIN (minimo 32 caracteres Unicode cada una, distintas entre si y de REVOCACION_CLAVE) para firmar con claves estables; ausentes, cada una es aleatoria por proceso.
+// TSK-114: "entorno" debe traer REVOCACION_CLAVE (minimo 32 caracteres Unicode); sin ella la composicion falla cerrada. "repositorios.identidades" debe exponer buscarHashPorId y "repositorios.altas" existeSesionCerrada.
 export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, entorno = process.env }) {
   // TSK-112: falla cerrada; sin CONFIAR_CLOUDFLARE='true' el origen es siempre la conexion directa y las cabeceras no se leen.
   const resolverOrigen = crearResolvedorOrigen(leerConfiguracionOrigen(entorno));
+  // TSK-114: falla cerrada; sin REVOCACION_CLAVE valida no se compone la aplicacion. La clave solo vive en el calculador de huellas.
+  const calcularHuella = crearCalculadorHuella(leerClaveRevocacion(entorno));
+  // TSK-114-C1: claves de firma JWT estables y opcionales (JWT_CLAVE_USUARIO y JWT_CLAVE_ADMIN); presentes pero invalidas, repetidas o iguales a REVOCACION_CLAVE hacen fallar la composicion con un mensaje fijo.
+  const clavesJwt = leerClavesJwt(entorno);
   // Fabrica limitadores en memoria con los mismos limites (RNF-014).
   const nuevoLimitador = () => crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 20, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   // Limitador del volumen general y del inicio de sesion administrativo.
   const limitador = nuevoLimitador();
-  // JWT de 30 minutos firmado con una clave que solo existe en memoria.
-  const credenciales = crearCredencialJwt({ clave: randomBytes(32), emisor: 'currinchero-local', audiencia: 'currinchero-admin', duracionesSegundos: { Usuario: 1800, Administrador: 1800 }, ahoraSegundos: () => Math.floor(Date.now() / 1000) });
+  // JWT de 30 minutos firmado con JWT_CLAVE_ADMIN si esta configurada (las sesiones sobreviven a un reinicio); sin ella se mantiene el comportamiento anterior: clave aleatoria por proceso que solo existe en memoria, y un reinicio invalida todas las sesiones.
+  const credenciales = crearCredencialJwt({ clave: clavesJwt.admin ?? randomBytes(32), emisor: 'currinchero-local', audiencia: 'currinchero-admin', duracionesSegundos: { Usuario: 1800, Administrador: 1800 }, ahoraSegundos: () => Math.floor(Date.now() / 1000) });
   // Auditoria de eventos de sesion.
   const auditar = ({ idUsuario, accion }) => {
     // Momento del evento.
@@ -80,16 +86,25 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     // Inserta sin datos de la credencial.
     return enTransaccion((t) => repositorios.altas.crearAuditoria({ id_usuario: idUsuario, accion, entidad: 'usuarios', id_registro: idUsuario, fecha, created_at: fecha }, t));
   };
+  // TSK-114: persiste el cierre de una sesion en auditorias (accion 'sesion_cerrada', entidad 'sesiones'); el detalle solo lleva el jti, sin secretos ni huella.
+  const registrarCierre = ({ idUsuario, jti }) => {
+    // Momento del cierre.
+    const fecha = new Date();
+    // Inserta en una transaccion; si falla, el error llega al servicio y el cierre no se confirma.
+    return enTransaccion((t) => repositorios.altas.crearAuditoria({ id_usuario: idUsuario, accion: 'sesion_cerrada', entidad: 'sesiones', id_registro: null, fecha, detalle: { jti }, created_at: fecha }, t));
+  };
+  // TSK-114: consulta si la credencial tiene un cierre persistido desde su emision (fecha >= iat); el servicio convierte iat de segundos a fecha.
+  const existeCierre = ({ idUsuario, jti, desdeSegundos }) => repositorios.altas.existeSesionCerrada({ idUsuario, jti, desde: new Date(desdeSegundos * 1000) });
   // Servicio de sesion.
-  const sesion = crearSesionAdminService({ cuentaRepository: repositorios.cuentas, identidadRepository: repositorios.identidades, permisoRepository: repositorios.permisos, credenciales, limitador, auditar, verificarContrasena, hashReferencia: await crearHashReferencia() });
+  const sesion = crearSesionAdminService({ cuentaRepository: repositorios.cuentas, identidadRepository: repositorios.identidades, permisoRepository: repositorios.permisos, credenciales, limitador, auditar, verificarContrasena, hashReferencia: await crearHashReferencia(), calcularHuella, registrarCierre, existeCierre });
   // Servicio de altas del catalogo.
   const administracion = crearAdministracionService({ altas: repositorios.altas, listados: repositorios.listados, enTransaccion, almacen });
   // Hash sin cuenta asociada para la sesion de Usuario.
   const hashReferenciaUsuario = await crearHashReferencia();
-  // JWT de Usuario con clave y audiencia propias: no sirve en el panel ni a la inversa.
-  const credencialesUsuario = crearCredencialJwt({ clave: randomBytes(32), emisor: 'currinchero-local', audiencia: 'currinchero-usuario', duracionesSegundos: { Usuario: 1800, Administrador: 1800 }, ahoraSegundos: () => Math.floor(Date.now() / 1000) });
+  // JWT de Usuario con clave y audiencia propias: no sirve en el panel ni a la inversa. Usa JWT_CLAVE_USUARIO si esta configurada; sin ella, clave aleatoria por proceso (un reinicio invalida las sesiones).
+  const credencialesUsuario = crearCredencialJwt({ clave: clavesJwt.usuario ?? randomBytes(32), emisor: 'currinchero-local', audiencia: 'currinchero-usuario', duracionesSegundos: { Usuario: 1800, Administrador: 1800 }, ahoraSegundos: () => Math.floor(Date.now() / 1000) });
   // Sesion de Usuario con intentos separados de los del Administrador.
-  const sesionUsuario = crearSesionUsuarioService({ cuentaRepository: repositorios.cuentas, identidadRepository: repositorios.identidades, credenciales: credencialesUsuario, limitador: nuevoLimitador(), auditar, verificarContrasena, hashReferencia: hashReferenciaUsuario });
+  const sesionUsuario = crearSesionUsuarioService({ cuentaRepository: repositorios.cuentas, identidadRepository: repositorios.identidades, credenciales: credencialesUsuario, limitador: nuevoLimitador(), auditar, verificarContrasena, hashReferencia: hashReferenciaUsuario, calcularHuella, registrarCierre, existeCierre });
   // Registro de laboratorio habilitado por decision del propietario (TSK-077).
   const registro = crearRegistroService({ laboratorio: { ahora: () => Date.now(), generarHash, enTransaccion, limitador: nuevoLimitador(), crearUsuario: (datos, opciones) => repositorios.registro.crearUsuario(datos, opciones), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) } });
   // Aplicacion HTTP.

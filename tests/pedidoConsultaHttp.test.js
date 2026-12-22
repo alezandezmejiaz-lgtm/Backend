@@ -20,6 +20,8 @@ import { crearRepositorioConsulta } from './dobles/consultaDobles.js';
 import { crearAlmacen } from './dobles/pedidoDobles.js';
 // Apertura del servidor en un puerto efímero que fetch no bloquee.
 import { abrirServidorLocal } from './dobles/servidorLocal.js';
+// TSK-114: clave de revocación ficticia y dobles de la lectura del hash y de la consulta de cierres.
+import { ENTORNO_REVOCACION, leerHashDoble, sinCierresDoble } from './dobles/revocacionDobles.js';
 
 // Contraseña ficticia de las cuentas de prueba.
 const CLAVE = 'clave-ficticia-de-prueba';
@@ -48,11 +50,11 @@ async function montar(t, { consulta = true, registro = false, fallar = new Set()
     // Lectura por correo.
     cuentas: { buscarCuentaPorCorreo: async (correo) => cuentas.find((c) => c.correo === correo) ?? null },
     // Lectura por identificador.
-    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null },
+    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null, buscarHashPorId: leerHashDoble(cuentas) },
     // Permisos del Administrador.
     permisos: { codigosDeRol: async () => asignados.lista },
-    // Auditoría de sesión sin uso.
-    altas: { crearAuditoria: async () => {} },
+    // Auditoría de sesión sin uso; TSK-114: sin cierres persistidos.
+    altas: { crearAuditoria: async () => {}, existeSesionCerrada: sinCierresDoble },
     // Listados sin uso.
     listados: {}
   };
@@ -63,7 +65,7 @@ async function montar(t, { consulta = true, registro = false, fallar = new Set()
   // Composición del registro de pedidos (E1) solo para el CORS conjunto; sin claves, E1 respondería 503.
   const pedidos = registro ? { configuracion: {}, repositorio: crearAlmacen().repositorio } : undefined;
   // Aplicación compuesta.
-  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' }, pedidos, pedidosConsulta });
+  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' }, pedidos, pedidosConsulta, entorno: ENTORNO_REVOCACION });
   // Abre un puerto efímero permitido en el bucle local y lo cierra al terminar.
   const servidor = await abrirServidorLocal(app, t);
   // Envía una solicitud y devuelve estado, cuerpo y cabeceras.

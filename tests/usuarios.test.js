@@ -17,6 +17,8 @@ import { crearLimitadorIntentos } from '../src/utils/limitadorIntentos.js';
 import { generarHash } from '../src/utils/hashContrasena.js';
 // Apertura del servidor en un puerto efimero que fetch no bloquee.
 import { abrirServidorLocal } from './dobles/servidorLocal.js';
+// TSK-114: clave de revocación ficticia y dobles de la lectura del hash y de la consulta de cierres.
+import { ENTORNO_REVOCACION, buscarCierresDoble, leerHashDoble } from './dobles/revocacionDobles.js';
 
 // Solicitud valida con datos inventados.
 const SOLICITUD = Object.freeze({ nombre_completo: 'Persona Ficticia', correo: 'Ficticia@Example.test', telefono: '0990000000', contrasena: 'clave-ficticia', fecha_nacimiento: '1990-01-01', acepta_terminos: true });
@@ -67,16 +69,16 @@ test('usuarios HTTP: registro, duplicado, sesion, perfil, cierre y rol cruzado',
     // Lectura por correo.
     cuentas: { buscarCuentaPorCorreo: async (correo) => cuentas.find((c) => c.correo === correo) ?? null },
     // Lectura por identificador.
-    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null },
+    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null, buscarHashPorId: leerHashDoble(cuentas) },
     // Permisos del Administrador.
     permisos: { codigosDeRol: async () => [] },
-    // Auditoria en memoria.
-    altas: { crearAuditoria: async (datos) => auditorias.push(datos) },
+    // Auditoria en memoria; TSK-114: tambien responde la consulta de cierres persistidos.
+    altas: { crearAuditoria: async (datos) => auditorias.push(datos), existeSesionCerrada: buscarCierresDoble(auditorias) },
     // Listados no usados.
     listados: {},
   };
   // Aplicacion compuesta sin MySQL.
-  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' } });
+  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' }, entorno: ENTORNO_REVOCACION });
   // Puerto efimero permitido en el bucle local, cerrado al terminar.
   const servidor = await abrirServidorLocal(app, t);
   // Envia una solicitud y devuelve estado, cuerpo y cabeceras.

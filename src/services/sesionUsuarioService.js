@@ -5,19 +5,42 @@ import { crearAutenticacionService } from './autenticacionService.js';
 import { crearIdentidadSolicitudService } from './identidadSolicitudService.js';
 // Error con estado HTTP.
 import { ErrorAdministracion } from './administracionService.js';
+// TSK-114: comparacion de tiempo constante de la huella de la credencial con la huella actual de la cuenta.
+import { huellasIguales } from '../utils/credencialJwt.js';
 
 // Compone el servicio de sesion de Usuario.
-export function crearSesionUsuarioService({ cuentaRepository, identidadRepository, credenciales, limitador, auditar, verificarContrasena, hashReferencia }) {
-  // Autenticador con respuesta uniforme para cuentas inexistentes.
-  const autenticacion = crearAutenticacionService({ buscarCuentaPorCorreo: cuentaRepository.buscarCuentaPorCorreo, verificarContrasena, emitirCredencial: credenciales.emitir, hashReferencia });
-  // Identificadores de credenciales cerradas mientras dure este proceso.
+// TSK-114: «calcularHuella», «registrarCierre» y «existeCierre» son obligatorios; sin ellos no se compone (falla cerrada).
+export function crearSesionUsuarioService({ cuentaRepository, identidadRepository, credenciales, limitador, auditar, verificarContrasena, hashReferencia, calcularHuella, registrarCierre, existeCierre }) {
+  // TSK-114: sin las tres operaciones de revocacion o sin la lectura del hash no se puede garantizar el cierre persistente ni la invalidacion por cambio de contrasena.
+  if (typeof calcularHuella !== 'function' || typeof registrarCierre !== 'function' || typeof existeCierre !== 'function' || typeof identidadRepository?.buscarHashPorId !== 'function') {
+    // Mensaje fijo que no incluye ningun valor recibido.
+    throw new TypeError('Dependencias de revocación incompletas.');
+  }
+  // Autenticador con respuesta uniforme para cuentas inexistentes; TSK-114: cada credencial emitida lleva la huella del hash vigente.
+  const autenticacion = crearAutenticacionService({ buscarCuentaPorCorreo: cuentaRepository.buscarCuentaPorCorreo, verificarContrasena, emitirCredencial: credenciales.emitir, hashReferencia, calcularHuella });
+  // Identificadores de credenciales cerradas conocidos por este proceso; TSK-114: actua como cache, la fuente de verdad es la auditoria persistida.
   const revocadas = new Set();
-  // Verifica firma, audiencia y vigencia y descarta las sesiones cerradas.
+  // Verifica firma, audiencia y vigencia y descarta las sesiones cerradas y las emitidas con una contrasena anterior.
   async function verificarVigente(token) {
     // Valida la credencial.
     const datos = await credenciales.verificar(token);
-    // Una sesion cerrada se trata como no autenticada.
-    return datos && !revocadas.has(datos.jti) ? datos : null;
+    // Una credencial invalida o ya cerrada en este proceso se trata como no autenticada.
+    if (!datos || revocadas.has(datos.jti)) return null;
+    // TSK-114: una credencial sin huella (emitida antes de este mecanismo) no se acepta.
+    if (typeof datos.huella !== 'string') return null;
+    // TSK-114: consulta el cierre persistido desde la emision; si la consulta falla, el error se propaga y la solicitud falla cerrada.
+    if (await existeCierre({ idUsuario: datos.id_usuario, jti: datos.jti, desdeSegundos: datos.iat })) {
+      // Recuerda el cierre en la cache para no repetir la consulta.
+      revocadas.add(datos.jti);
+      // Una sesion cerrada se trata como no autenticada.
+      return null;
+    }
+    // TSK-114: lee el hash vigente de la cuenta; un fallo de lectura se propaga y la solicitud falla cerrada.
+    const hash = await identidadRepository.buscarHashPorId(datos.id_usuario);
+    // Una cuenta inexistente o sin hash utilizable no autentica.
+    if (typeof hash !== 'string' || hash === '') return null;
+    // TSK-114: solo la huella calculada con el hash actual coincide; un cambio o recuperacion de contrasena invalida todas las credenciales previas.
+    return huellasIguales(datos.huella, calcularHuella(hash)) ? datos : null;
   }
   // Comprobador que consulta estado y rol actuales en la base.
   const identidad = crearIdentidadSolicitudService({ verificarCredencial: verificarVigente, buscarIdentidadPorId: identidadRepository.buscarIdentidadPorId });
@@ -81,13 +104,15 @@ export function crearSesionUsuarioService({ cuentaRepository, identidadRepositor
     // Entrega solo el identificador y el rol confirmados.
     return usuario;
   }
-  // Cierra la sesion revocando su identificador.
+  // Cierra la sesion revocando su identificador de forma persistente.
   async function cerrar(token) {
     // Lee la credencial vigente.
     const datos = await verificarVigente(token);
     // Nada que cerrar si ya no es valida.
     if (!datos) return;
-    // Revoca la credencial.
+    // TSK-114: persiste el cierre antes de confirmarlo; si falla, el error se propaga y la sesion no se da por cerrada.
+    await registrarCierre({ idUsuario: datos.id_usuario, jti: datos.jti });
+    // Revoca la credencial en la cache de este proceso.
     revocadas.add(datos.jti);
     // Audita el cierre.
     await auditar({ idUsuario: datos.id_usuario, accion: 'cierre_sesion' });

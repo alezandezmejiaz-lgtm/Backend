@@ -21,6 +21,8 @@ import { crearAlmacenConfirmacion, pedidoBase } from './dobles/confirmacionDoble
 import { INICIO, errorRepo } from './dobles/pedidoDobles.js';
 // Apertura del servidor en un puerto efímero que fetch no bloquee.
 import { abrirServidorLocal } from './dobles/servidorLocal.js';
+// TSK-114: clave de revocación ficticia y dobles de la lectura del hash y de la consulta de cierres.
+import { ENTORNO_REVOCACION, leerHashDoble, sinCierresDoble } from './dobles/revocacionDobles.js';
 
 // Contraseña ficticia del administrador.
 const CLAVE_ADMIN = 'clave-admin-ficticia';
@@ -47,18 +49,18 @@ async function montar(t, { pedidosAdmin = {}, almacen = crearAlmacenConfirmacion
     // Lectura por correo.
     cuentas: { buscarCuentaPorCorreo: async (correo) => cuentas.find((c) => c.correo === correo) ?? null },
     // Lectura por identificador.
-    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null },
+    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null, buscarHashPorId: leerHashDoble(cuentas) },
     // Permisos del Administrador.
     permisos: { codigosDeRol: async () => asignados.lista },
-    // Auditoría de sesión sin uso.
-    altas: { crearAuditoria: async () => {} },
+    // Auditoría de sesión sin uso; TSK-114: sin cierres persistidos.
+    altas: { crearAuditoria: async () => {}, existeSesionCerrada: sinCierresDoble },
     // Listados sin uso.
     listados: {}
   };
   // Composición de confirmación; sin verificarEdad salvo que la prueba lo entregue.
   const comp = pedidosAdmin === null ? undefined : { repositorio: almacen.repositorio, ahoraSegundos: () => INICIO, esperar: async () => {}, ...pedidosAdmin };
   // Aplicación compuesta con la transacción del almacén doble.
-  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: almacen.enTransaccion, almacen: { carpeta: '.' }, pedidosAdmin: comp });
+  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: almacen.enTransaccion, almacen: { carpeta: '.' }, pedidosAdmin: comp, entorno: ENTORNO_REVOCACION });
   // Abre un puerto efímero permitido en el bucle local y lo cierra al terminar.
   const servidor = await abrirServidorLocal(app, t);
   // Envía una solicitud y devuelve estado, cuerpo y cabeceras.

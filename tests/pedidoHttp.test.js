@@ -15,6 +15,8 @@ import { componerServidorLocal } from '../src/config/composicionAdministracion.j
 import { CLAVE, CLAVE_PEDIDOS, INICIO, configuracionAbierta, crearAlmacen, errorRepo } from './dobles/pedidoDobles.js';
 // Apertura del servidor en un puerto efímero que fetch no bloquee.
 import { abrirServidorLocal } from './dobles/servidorLocal.js';
+// TSK-114: clave de revocación ficticia y dobles de la lectura del hash y de la consulta de cierres.
+import { ENTORNO_REVOCACION, leerHashDoble, sinCierresDoble } from './dobles/revocacionDobles.js';
 
 // Solicitud de registro con datos inventados.
 const SOLICITUD = Object.freeze({ nombre_completo: 'Persona Ficticia', correo: 'ficticia@example.test', telefono: '0990000000', contrasena: 'clave-ficticia', fecha_nacimiento: '1990-01-01', acepta_terminos: true });
@@ -36,11 +38,11 @@ async function montar(t, { pedidos, cotizaciones = true, almacen = crearAlmacen(
     // Lectura por correo.
     cuentas: { buscarCuentaPorCorreo: async (correo) => cuentas.find((c) => c.correo === correo) ?? null },
     // Lectura por identificador.
-    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null },
+    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null, buscarHashPorId: leerHashDoble(cuentas) },
     // Permisos sin uso.
     permisos: { codigosDeRol: async () => [] },
-    // Auditoría de sesión sin uso.
-    altas: { crearAuditoria: async () => {} },
+    // Auditoría de sesión sin uso; TSK-114: sin cierres persistidos.
+    altas: { crearAuditoria: async () => {}, existeSesionCerrada: sinCierresDoble },
     // Listados sin uso.
     listados: {}
   };
@@ -49,7 +51,7 @@ async function montar(t, { pedidos, cotizaciones = true, almacen = crearAlmacen(
   // Composición de pedidos: sin verificarEdad salvo que la prueba lo entregue.
   const comp = pedidos === null ? undefined : { configuracion: { clave: CLAVE, kid: 'k1', clavePedidos: CLAVE_PEDIDOS, duracionSegundos: 600, topeSegundos: 1800 }, repositorio: almacen.repositorio, ahoraSegundos: () => reloj.ahora, esperar: async () => {}, ...pedidos };
   // Aplicación compuesta.
-  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: almacen.enTransaccion, almacen: { carpeta: '.' }, cotizaciones: cotiz, pedidos: comp });
+  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: almacen.enTransaccion, almacen: { carpeta: '.' }, cotizaciones: cotiz, pedidos: comp, entorno: ENTORNO_REVOCACION });
   // Abre un puerto efímero permitido en el bucle local y lo cierra al terminar.
   const servidor = await abrirServidorLocal(app, t);
   // Envía una solicitud y devuelve estado, cuerpo y cabeceras.

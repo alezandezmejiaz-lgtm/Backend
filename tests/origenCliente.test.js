@@ -10,6 +10,8 @@ import express from 'express';
 import { componerServidorLocal } from '../src/config/composicionAdministracion.js';
 // Apertura del servidor en un puerto efimero que fetch no bloquee.
 import { abrirServidorLocal } from './dobles/servidorLocal.js';
+// TSK-114: clave de revocación ficticia que la composición exige en el entorno.
+import { ENTORNO_REVOCACION } from './dobles/revocacionDobles.js';
 // Unidad bajo prueba.
 import { crearResolvedorOrigen, leerConfiguracionOrigen, origenDirecto } from '../src/utils/origenCliente.js';
 // Controladores que reciben el resolvedor por dependencia.
@@ -295,11 +297,11 @@ test('controladores: origen por defecto igual al anterior y resolvedor inyectabl
 });
 
 // Repositorios dobles en memoria: la composicion los exige, pero estas pruebas no llegan a usarlos (sin MySQL).
-const repositoriosDobles = () => ({ registro: { crearUsuario: async () => ({ id_usuario: '1' }) }, cuentas: { buscarCuentaPorCorreo: async () => null }, identidades: { buscarIdentidadPorId: async () => null }, permisos: { codigosDeRol: async () => [] }, altas: { crearAuditoria: async () => {} }, listados: {} });
+const repositoriosDobles = () => ({ registro: { crearUsuario: async () => ({ id_usuario: '1' }) }, cuentas: { buscarCuentaPorCorreo: async () => null }, identidades: { buscarIdentidadPorId: async () => null, buscarHashPorId: async () => null }, permisos: { codigosDeRol: async () => [] }, altas: { crearAuditoria: async () => {}, existeSesionCerrada: async () => false }, listados: {} });
 // Compone la aplicacion real con el entorno inyectado y la abre en el bucle local (socket de origen 127.0.0.1).
 const componerYAbrir = async (entorno, t) => {
   // Aplicacion compuesta sin MySQL y con el entorno recibido en lugar de process.env.
-  const app = await componerServidorLocal({ express, repositorios: repositoriosDobles(), catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' }, entorno });
+  const app = await componerServidorLocal({ express, repositorios: repositoriosDobles(), catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' }, entorno: { ...ENTORNO_REVOCACION, ...entorno } });
   // Servidor en un puerto efimero permitido, cerrado al terminar la prueba.
   const servidor = await abrirServidorLocal(app, t);
   // Devuelve una funcion que consulta una ruta inexistente (404 si se admite, 429 si el limite de volumen la rechaza) con la cabecera opcional.
@@ -342,11 +344,11 @@ test('composicion: configuracion de origen invalida hace fallar la composicion',
   // Parametros comunes de la composicion, sin abrir ningun puerto.
   const base = { express, repositorios: repositoriosDobles(), catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' } };
   // Activado sin rangos.
-  await assert.rejects(componerServidorLocal({ ...base, entorno: { CONFIAR_CLOUDFLARE: 'true' } }), /Configuracion de origen invalida/);
+  await assert.rejects(componerServidorLocal({ ...base, entorno: { ...ENTORNO_REVOCACION, CONFIAR_CLOUDFLARE: 'true' } }), /Configuracion de origen invalida/);
   // Activado con un CIDR invalido.
-  await assert.rejects(componerServidorLocal({ ...base, entorno: { CONFIAR_CLOUDFLARE: 'true', CLOUDFLARE_RANGOS: '192.0.2.0/24,basura' } }), /Configuracion de origen invalida/);
+  await assert.rejects(componerServidorLocal({ ...base, entorno: { ...ENTORNO_REVOCACION, CONFIAR_CLOUDFLARE: 'true', CLOUDFLARE_RANGOS: '192.0.2.0/24,basura' } }), /Configuracion de origen invalida/);
   // Activado con /0, rechazado por decision documentada.
-  await assert.rejects(componerServidorLocal({ ...base, entorno: { CONFIAR_CLOUDFLARE: 'true', CLOUDFLARE_RANGOS: '0.0.0.0/0' } }), /Configuracion de origen invalida/);
+  await assert.rejects(componerServidorLocal({ ...base, entorno: { ...ENTORNO_REVOCACION, CONFIAR_CLOUDFLARE: 'true', CLOUDFLARE_RANGOS: '0.0.0.0/0' } }), /Configuracion de origen invalida/);
   // Desactivado, un valor invalido de rangos no impide componer.
-  assert.equal(typeof (await componerServidorLocal({ ...base, entorno: { CLOUDFLARE_RANGOS: 'basura' } })), 'function');
+  assert.equal(typeof (await componerServidorLocal({ ...base, entorno: { ...ENTORNO_REVOCACION, CLOUDFLARE_RANGOS: 'basura' } })), 'function');
 });

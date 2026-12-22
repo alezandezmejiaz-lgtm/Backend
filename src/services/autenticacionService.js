@@ -37,12 +37,15 @@ export function crearAutenticacionService({
   // Hash sin cuenta asociada, comparado cuando no hay uno propio o cuando falla la comparación.
   hashReferencia,
   // Receptor opcional de códigos internos de incidencia; si se omite, los códigos se descartan.
-  registrarAviso = () => {}
+  registrarAviso = () => {},
+  // TSK-114: operación opcional que convierte el hash de la cuenta en una huella; si se omite, la credencial se emite sin huella.
+  calcularHuella
 } = {}) { // Usa un objeto vacío si no se pasan dependencias, para fallar con el error controlado de abajo.
   // Agrupa las funciones inyectadas para comprobar que todas sean invocables.
   const operaciones = [buscarCuentaPorCorreo, verificarContrasena, emitirCredencial, registrarAviso];
   // Detecta una operación ausente al construir el servicio, no durante un intento de acceso.
-  const faltaOperacion = operaciones.some((operacion) => typeof operacion !== 'function');
+  // TSK-114: la huella es opcional, pero si se entrega debe ser una función invocable.
+  const faltaOperacion = operaciones.some((operacion) => typeof operacion !== 'function') || (calcularHuella !== undefined && typeof calcularHuella !== 'function');
   // Rechaza la composición si falta una operación o un hash de referencia con contenido.
   if (faltaOperacion || typeof hashReferencia !== 'string' || hashReferencia === '') {
     // Lanza un mensaje fijo que no incluye ningún valor recibido.
@@ -131,8 +134,8 @@ export function crearAutenticacionService({
     let credencial;
     // Protege la emisión, que solo se alcanza con una contraseña correcta.
     try {
-      // Pide la credencial entregando los datos mínimos.
-      credencial = await emitirCredencial({ id_usuario, rol });
+      // Pide la credencial entregando los datos mínimos; con «calcularHuella» añade solo la huella derivada del hash, nunca el hash (TSK-114).
+      credencial = await emitirCredencial({ id_usuario, rol, ...(calcularHuella === undefined ? {} : { huella: calcularHuella(password_hash) }) });
     } catch { // No conserva el error y evita que el fallo revele que la contraseña era correcta.
       // Registra internamente la categoría.
       avisar('emision_fallida');

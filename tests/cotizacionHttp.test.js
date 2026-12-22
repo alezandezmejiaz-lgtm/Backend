@@ -17,6 +17,8 @@ import { crearGestorToken } from '../src/utils/cotizacionToken.js';
 import { derivarCodigoPedido } from '../src/utils/codigoPedido.js';
 // Apertura del servidor en un puerto efímero que fetch no bloquee.
 import { abrirServidorLocal } from './dobles/servidorLocal.js';
+// TSK-114: clave de revocación ficticia y dobles de la lectura del hash y de la consulta de cierres.
+import { ENTORNO_REVOCACION, leerHashDoble, sinCierresDoble } from './dobles/revocacionDobles.js';
 
 // Clave ficticia de firma de cotizaciones.
 const CLAVE = Buffer.from('clave-ficticia-de-cotizacion-0001-xx', 'utf8');
@@ -49,16 +51,16 @@ async function montar(t, { cotizaciones } = {}) {
     // Lectura por correo.
     cuentas: { buscarCuentaPorCorreo: async (correo) => cuentas.find((c) => c.correo === correo) ?? null },
     // Lectura por identificador.
-    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null },
+    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null, buscarHashPorId: leerHashDoble(cuentas) },
     // Permisos del Administrador (sin uso aquí).
     permisos: { codigosDeRol: async () => [] },
-    // Auditoría en memoria (sin uso aquí).
-    altas: { crearAuditoria: async () => {} },
+    // Auditoría en memoria (sin uso aquí); TSK-114: sin cierres persistidos.
+    altas: { crearAuditoria: async () => {}, existeSesionCerrada: sinCierresDoble },
     // Listados no usados.
     listados: {}
   };
   // Aplicación compuesta; sin "cotizaciones" la ruta no se registra.
-  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' }, cotizaciones });
+  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' }, cotizaciones, entorno: ENTORNO_REVOCACION });
   // Abre un puerto efímero permitido en el bucle local y lo cierra al terminar la prueba.
   const servidor = await abrirServidorLocal(app, t);
   // Envía una solicitud y devuelve estado, cuerpo y cabeceras.
