@@ -52,6 +52,9 @@ import { registrarRutasPedidoConsulta } from '../routes/pedidoConsultaRoutes.js'
 // Servicio de solo lectura de pedidos.
 import { crearPedidoConsultaService } from '../services/pedidoConsultaService.js';
 
+// TSK-112 (RNF-080): resolvedor del origen real del cliente y lectura de su configuracion.
+import { crearResolvedorOrigen, leerConfiguracionOrigen } from '../utils/origenCliente.js';
+
 // Rutas de imagen incluidas en la aplicacion Android.
 const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 
@@ -60,7 +63,10 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 // TSK-087: "pedidos" es opcional; sin el no se registra E1. Sin "verificarEdad" todo pedido real queda bloqueado (RF-264, DP-17).
 // TSK-088: "pedidosAdmin" es opcional; sin el no se registra E8. Sin "verificarEdad" toda confirmación real queda bloqueada (RF-264, DP-17).
 // TSK-091: "pedidosConsulta" es opcional; sin el no se registran las consultas E2, E3, E6 y E7 (solo lectura).
-export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta }) {
+// TSK-112: "entorno" es opcional (por defecto process.env); CONFIAR_CLOUDFLARE y CLOUDFLARE_RANGOS definen el origen del cliente y una configuracion invalida hace fallar la composicion.
+export async function componerServidorLocal({ express, repositorios, catalogoService, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, entorno = process.env }) {
+  // TSK-112: falla cerrada; sin CONFIAR_CLOUDFLARE='true' el origen es siempre la conexion directa y las cabeceras no se leen.
+  const resolverOrigen = crearResolvedorOrigen(leerConfiguracionOrigen(entorno));
   // Fabrica limitadores en memoria con los mismos limites (RNF-014).
   const nuevoLimitador = () => crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 20, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   // Limitador del volumen general y del inicio de sesion administrativo.
@@ -127,7 +133,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     // Registra metodo, ruta y estado, sin parametros ni cabeceras.
     res.on('finish', () => console.log(`${req.method} ${req.path} -> ${res.statusCode}`));
     // Rechaza el exceso de solicitudes.
-    if (limitador.registrarVolumen(req.socket.remoteAddress ?? 'desconocido') !== 'admitido') return res.status(429).json({ error: req.path.startsWith('/api/usuarios/') ? 'demasiados_intentos' : 'demasiadas_solicitudes' });
+    if (limitador.registrarVolumen(resolverOrigen(req)) !== 'admitido') return res.status(429).json({ error: req.path.startsWith('/api/usuarios/') ? 'demasiados_intentos' : 'demasiadas_solicitudes' });
     // Continua.
     return next();
   });
@@ -165,9 +171,9 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     return res.sendFile(join(almacen.carpeta, req.params.nombre), { cacheControl: false, headers: { 'Cache-Control': 'public, max-age=86400' } }, (error) => { if (error && !res.headersSent) res.status(404).end(); });
   });
   // Rutas del panel.
-  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion }) });
+  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen }) });
   // Rutas de registro y sesion de Usuario.
-  registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario }) });
+  registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen }) });
   // TSK-086 (E17): registra POST /api/cotizaciones solo si se entrego la composicion de cotizaciones.
   if (cotizaciones !== undefined) {
     // Servicio con la clave y la duracion recibidas; si faltan, cada solicitud responde 503 no_disponible.

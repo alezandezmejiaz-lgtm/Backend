@@ -2,13 +2,15 @@
 
 // Extrae la credencial de la cabecera Authorization.
 const tokenDe = (req) => /^Bearer ([A-Za-z0-9._-]{20,2000})$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
-// Direccion del cliente usada por los limitadores.
-const origenDe = (req) => req.socket.remoteAddress ?? 'desconocido';
+// TSK-112: origen por defecto, igual al comportamiento anterior (direccion de la conexion directa).
+import { origenDirecto } from '../utils/origenCliente.js';
 // Estado HTTP de cada resultado del registro.
 const ESTADOS_REGISTRO = Object.freeze({ entrada_invalida: 400, edad_no_permitida: 400, contrasena_debil: 400, correo_duplicado: 409, demasiados_intentos: 429 });
 
-// Crea los manejadores de Usuario.
-export function crearUsuarioController({ registro, sesion }) {
+// Crea los manejadores de Usuario; "resolverOrigen" es opcional y por defecto usa la direccion de la conexion directa.
+export function crearUsuarioController({ registro, sesion, resolverOrigen = origenDirecto }) {
+  // Direccion del cliente usada por los limitadores (TSK-112: la resuelve la dependencia recibida).
+  const origenDe = resolverOrigen;
   // Envuelve un manejador asincrono con la respuesta de error.
   const manejar = (trabajo) => async (req, res) => {
     // Ejecuta el trabajo.
