@@ -32,6 +32,9 @@ import { definirModelosCuenta } from '../src/models/index.js';
 import { definirMovimientoInventarioModel } from '../src/models/movimientoInventarioModel.js';
 // Modelo de auditoria.
 import { definirAuditoriaModel } from '../src/models/auditoriaModel.js';
+import { leerClaveRestablecimiento, leerClaveRevocacion, leerClavesJwt } from '../src/utils/credencialJwt.js';
+import { crearEdadRepository } from '../src/repositories/edadRepository.js';
+import { crearRestablecimientoRepository } from '../src/repositories/restablecimientoRepository.js';
 // Repositorios.
 import { crearCatalogoRepository } from '../src/repositories/catalogoRepository.js';
 // Existencias reales.
@@ -313,6 +316,12 @@ export function exigirGuardasVerificadorEdad({ destino, entorno = process.env } 
   if (!condiciones.permitido) throw new ErrorModoPruebasAisladas(condiciones);
 }
 
+export function validarClavesEntorno(entorno = process.env) {
+  leerClaveRevocacion(entorno);
+  leerClavesJwt(entorno);
+  leerClaveRestablecimiento(entorno);
+}
+
 // Exige que lo entregado como fabrica sea una funcion; cualquier otra cosa distinta de «ausente» se rechaza.
 function validarFabrica(crearVerificadorEdad) {
   // Ausente: no hay verificador y los pedidos reales quedan bloqueados.
@@ -363,7 +372,9 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     // Identidad vigente.
     identidades: crearIdentidadRepository(cuentas),
     // Permisos.
-    permisos: crearPermisoRepository({ sequelize })
+    permisos: crearPermisoRepository({ sequelize }),
+    edad: crearEdadRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, auditoriaModel }),
+    restablecimiento: crearRestablecimientoRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, auditoriaModel }),
   };
   // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
   const configuracionCotizacion = leerConfiguracionCotizacion(entorno);
@@ -397,6 +408,7 @@ export async function arrancarServidor({ crearVerificadorEdad, nombreLog = 'TSK-
   validarFabrica(crearVerificadorEdad);
   // Con fabrica, el destino EFECTIVO es el que usara la conexion (host, puerto, base, usuario, replicacion y dialectOptions finales); un incumplimiento lanza y no arranca.
   if (crearVerificadorEdad !== undefined) exigirGuardasVerificadorEdad({ destino: obtenerDestinoPrevio() });
+  validarClavesEntorno(process.env);
   // Carpeta local de evidencias, fuera de los repositorios.
   const CARPETA_LOG = fileURLToPath(new URL(`../../.evidencias/${nombreLog}`, import.meta.url));
   // Crea la carpeta si falta.
