@@ -57,6 +57,7 @@ import { crearVerificacionEdadService } from '../services/verificacionEdadServic
 
 // TSK-118: servicio de recuperacion asistida (emision OP7 y canje OP8) y su codigo firmado sin estado.
 import { crearRestablecimientoService } from '../services/restablecimientoService.js';
+import { crearCuentasAdminService } from '../services/cuentasAdminService.js';
 // TSK-118: emisor y verificador del codigo de restablecimiento.
 import { crearCodigoRestablecimiento } from '../utils/codigoRestablecimiento.js';
 
@@ -140,6 +141,8 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const registro = crearRegistroService({ laboratorio: { ahora: () => Date.now(), generarHash, enTransaccion, limitador: nuevoLimitador(), crearUsuario: (datos, opciones) => repositorios.registro.crearUsuario(datos, opciones), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) } });
   // TSK-116: servicio de verificacion de edad presencial; solo existe si se entregaron sus lecturas, y su escritura usa la auditoria y la transaccion de la composicion.
   const verificacionEdad = repositorios.edad === undefined ? undefined : crearVerificacionEdadService({ repositorio: repositorios.edad, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
+  const limitadorReautenticacionAdmin = repositorios.cuentasAdmin === undefined && repositorios.restablecimiento === undefined ? undefined : crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 5, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
+  const servicioCuentasAdmin = repositorios.cuentasAdmin === undefined ? undefined : crearCuentasAdminService({ repositorio: repositorios.cuentasAdmin, autorizarPermisos: sesion.autorizarPermisos, identidadRepository: repositorios.identidades, verificarContrasena, generarHash, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t), limitadorReautenticacion: limitadorReautenticacionAdmin });
   // TSK-118: servicio de recuperacion asistida; solo existe con los repositorios inyectados, y sin el no cambia el comportamiento actual.
   const servicioRestablecimiento = repositorios.restablecimiento === undefined ? undefined : (() => {
     // Reloj del servidor en segundos UTC, sustituible en pruebas.
@@ -169,7 +172,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       // Limite de emision: 10 por Administrador cada 15 minutos.
       limitadorEmision: limitadorPor(10),
       // Limite de fallos de reautenticacion: 5 por Administrador cada 15 minutos.
-      limitadorReautenticacion: limitadorPor(5),
+      limitadorReautenticacion: limitadorReautenticacionAdmin,
       // Limitador del canje por correo y origen, con los mismos limites que el inicio de sesion.
       limitadorCanje: nuevoLimitador(),
       // Reloj del servidor.
@@ -255,7 +258,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     return res.sendFile(join(almacen.carpeta, req.params.nombre), { cacheControl: false, headers: { 'Cache-Control': 'public, max-age=86400' } }, (error) => { if (error && !res.headersSent) res.status(404).end(); });
   });
   // Rutas del panel.
-  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento }) });
+  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin }) });
   // Rutas de registro y sesion de Usuario; TSK-118: incluye el canje publico del codigo si hay servicio de restablecimiento.
   registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento }) });
   // TSK-086 (E17): registra POST /api/cotizaciones solo si se entrego la composicion de cotizaciones.

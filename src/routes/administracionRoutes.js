@@ -19,5 +19,14 @@ export function registrarRutasAdministracion({ app, express, controlador }) {
   // TSK-116: verificacion de edad presencial; solo se registra si el controlador la ofrece, exige el permiso edad.verificar y no lee cuerpo.
   if (typeof controlador.verificarEdadCuenta === 'function') app.post('/api/admin/cuentas/:id/verificacion-edad', controlador.exigirVerificadorEdad, controlador.verificarEdadCuenta);
   // TSK-118 (OP7): emision del codigo de restablecimiento; solo se registra si el controlador la ofrece, autoriza con el permiso reservado ANTES de leer el cuerpo y luego lee un cuerpo pequeno.
+  if (typeof controlador.listarCuentas === 'function') {
+    app.get('/api/admin/cuentas', controlador.autenticarAdmin, controlador.listarCuentas);
+    app.get('/api/admin/cuentas/:id', controlador.autenticarAdmin, controlador.detalleCuenta);
+    app.post('/api/admin/cuentas', controlador.autenticarAdmin, corto, controlador.crearCuentaAdministrativa);
+    app.patch('/api/admin/cuentas/:id/rol', controlador.autenticarAdmin, corto, controlador.asignarRolCuenta);
+    app.patch('/api/admin/cuentas/:id/estado', controlador.autenticarAdmin, corto, controlador.cambiarEstadoCuenta);
+    app.get('/api/admin/roles/:rol/permisos', controlador.autenticarAdmin, controlador.consultarPermisosRol);
+    app.put('/api/admin/roles/:rol/permisos/:codigo', controlador.autenticarAdmin, corto, controlador.modificarPermisoRol);
+  }
   if (typeof controlador.emitirRestablecimiento === 'function') app.post('/api/admin/cuentas/:id/codigo-restablecimiento', controlador.exigirRestablecedor, corto, controlador.emitirRestablecimiento);
 }

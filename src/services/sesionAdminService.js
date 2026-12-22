@@ -127,6 +127,29 @@ export function crearSesionAdminService({ cuentaRepository, identidadRepository,
     // Audita el cierre.
     await auditar({ idUsuario: datos.id_usuario, accion: 'cierre_sesion' });
   }
+  async function autenticar(token) {
+    let datos;
+    let identidadActual;
+    try {
+      datos = await verificarVigente(token);
+      if (datos) identidadActual = await identidadRepository.buscarIdentidadPorId(datos.id_usuario);
+    } catch {
+      throw new ErrorAdministracion(503, 'no_disponible');
+    }
+    if (!datos || identidadActual === null || typeof identidadActual !== 'object' || identidadActual.estado !== 'activo' || !['Administrador', 'Usuario'].includes(identidadActual.rol)) throw new ErrorAdministracion(401, 'sesion_no_valida');
+    return Object.freeze({ id_usuario: datos.id_usuario, rol: identidadActual.rol });
+  }
+  async function autorizarPermisos(usuario, requeridos) {
+    if (usuario?.rol !== 'Administrador') throw new ErrorAdministracion(403, 'sin_permiso');
+    let asignados;
+    try {
+      asignados = await permisoRepository.codigosDeRol('Administrador');
+    } catch {
+      throw new ErrorAdministracion(503, 'no_disponible');
+    }
+    if (!Array.isArray(requeridos) || requeridos.length === 0 || !requeridos.every((codigo) => typeof codigo === 'string' && codigo !== '' && asignados.includes(codigo))) throw new ErrorAdministracion(403, 'sin_permiso');
+    return Object.freeze([...asignados]);
+  }
   // Expone las operaciones.
-  return Object.freeze({ iniciar, autorizar, cerrar });
+  return Object.freeze({ iniciar, autorizar, cerrar, autenticar, autorizarPermisos });
 }
