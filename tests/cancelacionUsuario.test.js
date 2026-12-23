@@ -15,7 +15,7 @@ const TITULAR = '7';
 const MOTIVO = 'Me equivoqué de productos';
 const OPERACIONES_REGISTRO = ['buscarPorCodigo', 'leerTelefonoUsuario', 'leerConfiguracionNegocio', 'listarAdministradoresActivos', 'bloquearProductoActivo', 'crearPedido', 'crearDetalles', 'crearPago', 'crearHistorial', 'crearAuditoria', 'crearNotificaciones'];
 
-function crearAlmacen({ estado = 'pendiente', pago = pagoBase(), fallos = {}, pedido = pedidoBase(), titular = TITULAR } = {}) {
+function crearAlmacen({ estado = 'pendiente', pago = pagoBase(), fallos = {}, pedido = pedidoBase(), titular = TITULAR, administradores = ['10', '11'] } = {}) {
   let bd = { pedido: pedido === null ? null : { ...pedido, estado, id_usuario: titular }, pago: pago === null ? null : { ...pago }, inventario: new Map([['1', 10], ['2', 3]]), historial: [], auditorias: [], notificaciones: [] };
   let copia = null;
   let actual = null;
@@ -49,7 +49,8 @@ function crearAlmacen({ estado = 'pendiente', pago = pagoBase(), fallos = {}, pe
     },
     async crearHistorial(datos, t) { exigir(t, 'crearHistorial'); pasar('crearHistorial'); copia.historial.push(datos); },
     async crearAuditoria(datos, t) { exigir(t, 'crearAuditoria'); pasar('crearAuditoria'); copia.auditorias.push(datos); },
-    async crearNotificaciones(filas, t) { exigir(t, 'crearNotificaciones'); pasar('crearNotificaciones'); copia.notificaciones.push(...filas); }
+    async crearNotificaciones(filas, t) { exigir(t, 'crearNotificaciones'); pasar('crearNotificaciones'); copia.notificaciones.push(...filas); },
+    async listarAdministradoresActivos(t) { exigir(t, 'listarAdministradoresActivos'); pasar('listarAdministradoresActivos'); return [...administradores]; }
   };
   const noUsadas = Object.fromEntries(OPERACIONES_REGISTRO.filter((nombre) => !Object.hasOwn(operaciones, nombre)).map((nombre) => [nombre, async () => { throw new Error(`no-usado:${nombre}`); }]));
   const repositorio = { ...noUsadas, ...operaciones };
@@ -104,7 +105,32 @@ test('el titular cancela su pedido pendiente: historial, auditoría con origen t
   assert.deepEqual([e.auditorias[0].accion, e.auditorias[0].entidad, e.auditorias[0].id_registro, e.auditorias[0].id_usuario, e.auditorias[0].detalle], ['cancelar_pedido', 'pedidos', '5', TITULAR, { estado_anterior: 'pendiente', estado_nuevo: 'cancelado', origen: 'titular' }]);
   assert.deepEqual([e.notificaciones[0].id_usuario, e.notificaciones[0].tipo, e.notificaciones[0].mensaje, e.notificaciones[0].leida], [TITULAR, 'pedido_cancelado', 'Pedido cancelado PED-CODIGO-FICTICIO', false]);
   assert.deepEqual(almacen.eventos, ['begin:1', 'commit:1']);
-  assert.deepEqual([...almacen.accedidas].sort(), ['actualizarEstadoPedido', 'bloquearPedido', 'crearAuditoria', 'crearHistorial', 'crearNotificaciones', 'leerPagoPedido']);
+  assert.deepEqual([...almacen.accedidas].sort(), ['actualizarEstadoPedido', 'bloquearPedido', 'crearAuditoria', 'crearHistorial', 'crearNotificaciones', 'leerPagoPedido', 'listarAdministradoresActivos']);
+});
+
+test('el titular y los Administradores activos reciben una notificación interna con solo el tipo y el código del pedido, sin motivo ni datos personales ni push', async () => {
+  const avisos = [];
+  const { servicio, almacen } = montarServicio({}, { notificarPush: async (datos) => { avisos.push(datos); } });
+  await servicio.cancelar(TITULAR, '5', { motivo: MOTIVO });
+  const e = almacen.estado();
+  assert.deepEqual(e.notificaciones.map((n) => [n.id_usuario, n.titulo, n.mensaje, n.tipo, n.leida]), [[TITULAR, 'Pedido cancelado', 'Pedido cancelado PED-CODIGO-FICTICIO', 'pedido_cancelado', false], ['10', 'Pedido cancelado', 'Pedido cancelado PED-CODIGO-FICTICIO', 'pedido_cancelado', false], ['11', 'Pedido cancelado', 'Pedido cancelado PED-CODIGO-FICTICIO', 'pedido_cancelado', false]]);
+  assert.deepEqual(Object.keys(e.notificaciones[1]).sort(), ['created_at', 'fecha', 'id_usuario', 'leida', 'mensaje', 'tipo', 'titulo', 'updated_at']);
+  assert.equal(JSON.stringify(e.notificaciones).includes(MOTIVO), false);
+  assert.equal(JSON.stringify(e.notificaciones).includes('Persona'), false);
+  assert.deepEqual(avisos, []);
+  const sinAdministradores = montarServicio({ administradores: [] });
+  await sinAdministradores.servicio.cancelar(TITULAR, '5', {});
+  assert.deepEqual(sinAdministradores.almacen.estado().notificaciones.map((n) => n.id_usuario), [TITULAR]);
+});
+
+test('un fallo al listar o notificar a los Administradores revierte toda la cancelación, igual que el aviso de pedido nuevo', async () => {
+  for (const fallos of [{ listarAdministradoresActivos: [new Error('SELECT secreto-interno')] }, { crearNotificaciones: [null, new Error('INSERT secreto-interno')] }]) {
+    const { servicio, almacen } = montarServicio({ fallos });
+    const error = await rechazo(servicio.cancelar(TITULAR, '5', {}));
+    assert.deepEqual([...resumenError(error), JSON.stringify(error).includes('secreto')], [503, 'no_disponible', false], JSON.stringify(Object.keys(fallos)));
+    sinEscrituras(almacen, 'pendiente');
+    assert.deepEqual(almacen.eventos, ['begin:1', 'rollback:1']);
+  }
 });
 
 test('el motivo opcional queda en el historial y no en la auditoría ni en la notificación', async () => {
@@ -142,7 +168,7 @@ test('idempotencia: repetir la cancelación de un pedido ya cancelado responde 2
   const { servicio, almacen } = montarServicio();
   const primera = await servicio.cancelar(TITULAR, '5', {});
   const segunda = await servicio.cancelar(TITULAR, '5', {});
-  assert.deepEqual([primera.idempotente, segunda.idempotente, segunda.pedido.estado, almacen.estado().historial.length, almacen.estado().auditorias.length, almacen.estado().notificaciones.length], [false, true, 'cancelado', 1, 1, 1]);
+  assert.deepEqual([primera.idempotente, segunda.idempotente, segunda.pedido.estado, almacen.estado().historial.length, almacen.estado().auditorias.length, almacen.estado().notificaciones.length], [false, true, 'cancelado', 1, 1, 3]);
   const yaCancelado = montarServicio({ estado: 'cancelado' });
   const r = await yaCancelado.servicio.cancelar(TITULAR, '5', {});
   assert.deepEqual([r.idempotente, yaCancelado.almacen.estado().historial.length], [true, 0]);
@@ -160,7 +186,7 @@ test('validación: identificador, cuerpo cerrado y motivo de 1 a 255 caracteres;
 test('concurrencia simulada: dos cancelaciones simultáneas escriben una sola vez y la otra responde idempotente; una cancelación tras otra con el estado cambiado responde 409 estado_cambiado y revierte', async () => {
   const { servicio, almacen } = montarServicio();
   const [a, b] = await Promise.all([servicio.cancelar(TITULAR, '5', {}), servicio.cancelar(TITULAR, '5', {})]);
-  assert.deepEqual([[a.idempotente, b.idempotente].sort(), almacen.estado().historial.length, almacen.estado().auditorias.length, almacen.estado().notificaciones.length], [[false, true], 1, 1, 1]);
+  assert.deepEqual([[a.idempotente, b.idempotente].sort(), almacen.estado().historial.length, almacen.estado().auditorias.length, almacen.estado().notificaciones.length], [[false, true], 1, 1, 3]);
   const carrera = montarServicio({ fallos: { filasEstado: [0] } });
   assert.deepEqual(resumenError(await rechazo(carrera.servicio.cancelar(TITULAR, '5', {}))), [409, 'estado_cambiado']);
   sinEscrituras(carrera.almacen, 'pendiente');
@@ -179,7 +205,7 @@ test('reintentos 1213 y 1205 hasta 3 intentos; agotados dan 503 conflicto_concur
 });
 
 test('rollback total ante cualquier fallo y 503 no_disponible sin detalles internos', async () => {
-  for (const operacion of ['bloquearPedido', 'leerPagoPedido', 'actualizarEstadoPedido', 'crearHistorial', 'crearAuditoria', 'crearNotificaciones']) {
+  for (const operacion of ['bloquearPedido', 'leerPagoPedido', 'actualizarEstadoPedido', 'crearHistorial', 'crearAuditoria', 'crearNotificaciones', 'listarAdministradoresActivos']) {
     const { servicio, almacen } = montarServicio({ fallos: { [operacion]: [new Error('INSERT secreto-interno')] } });
     const error = await rechazo(servicio.cancelar(TITULAR, '5', {}));
     assert.deepEqual([...resumenError(error), JSON.stringify(error).includes('secreto')], [503, 'no_disponible', false], operacion);

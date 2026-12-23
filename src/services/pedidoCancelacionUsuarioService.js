@@ -7,7 +7,7 @@ export const MOTIVO_CANCELACION_TITULAR = 'cancelacion_por_titular';
 const INTENTOS_PROVISIONALES = 3;
 const MAXIMO_MOTIVO = 255;
 const CONTROL = /\p{Cc}/u;
-const OPERACIONES_PEDIDOS = ['bloquearPedido', 'leerPagoPedido', 'actualizarEstadoPedido', 'crearHistorial', 'crearAuditoria', 'crearNotificaciones'];
+const OPERACIONES_PEDIDOS = ['bloquearPedido', 'leerPagoPedido', 'actualizarEstadoPedido', 'crearHistorial', 'crearAuditoria', 'crearNotificaciones', 'listarAdministradoresActivos'];
 const ERRNO_REINTENTABLES = [1213, 1205];
 
 const esperarReal = (milisegundos) => new Promise((resolver) => { setTimeout(resolver, milisegundos); });
@@ -82,6 +82,8 @@ export function crearCancelacionUsuarioService({ repositorio, enTransaccion, aho
     await repositorio.crearHistorial({ id_pedido: datos.idPedido, id_usuario: idTitular, estado_anterior: 'pendiente', estado_nuevo: 'cancelado', motivo: datos.motivo ?? MOTIVO_CANCELACION_TITULAR, fecha_cambio: fecha, created_at: fecha, updated_at: fecha }, t);
     await repositorio.crearAuditoria({ id_usuario: idTitular, accion: 'cancelar_pedido', entidad: 'pedidos', id_registro: datos.idPedido, fecha, detalle: { estado_anterior: 'pendiente', estado_nuevo: 'cancelado', origen: 'titular' }, created_at: fecha, updated_at: fecha }, t);
     await repositorio.crearNotificaciones([{ id_usuario: idTitular, titulo: 'Pedido cancelado', mensaje: `Pedido cancelado ${pedido.codigo}`, tipo: 'pedido_cancelado', leida: false, fecha, created_at: fecha, updated_at: fecha }], t);
+    const administradores = await repositorio.listarAdministradoresActivos(t);
+    if (administradores.length > 0) await repositorio.crearNotificaciones(administradores.map((destino) => ({ id_usuario: destino, titulo: 'Pedido cancelado', mensaje: `Pedido cancelado ${pedido.codigo}`, tipo: 'pedido_cancelado', leida: false, fecha, created_at: fecha, updated_at: fecha })), t);
     return { idempotente: false, pedido: aRespuesta(pedido, 'cancelado', pago) };
   }
 
