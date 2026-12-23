@@ -56,7 +56,8 @@ test('el arranque real construye con los modelos Sequelize los repositorios de e
     assert.equal(funciones(repositorios.registro, ['crearUsuario']), true);
     assert.equal(funciones(repositorios.cuentasAdmin, ['listarCuentas', 'buscarCuenta', 'bloquearAdministradoresActivos', 'leerCuentaBloqueada', 'cambiarRol', 'cambiarEstado', 'crearCuentaAdministrativa', 'listarPermisosDeRol', 'bloquearRol', 'buscarPermiso', 'existeAsignacion', 'retirarAsignacion']), true);
     assert.equal(funciones(repositorios.perfilUsuario, ['leerPerfil', 'leerCuentaBloqueada', 'actualizarPasswordHash', 'actualizarPerfil']), true);
-    assert.deepEqual(Object.keys(repositorios).sort(), ['altas', 'cuentas', 'cuentasAdmin', 'edad', 'identidades', 'listados', 'perfilUsuario', 'permisos', 'registro', 'restablecimiento']);
+    assert.equal(funciones(repositorios.inventario, ['listarExistencias', 'leerInventario', 'listarMovimientos', 'bloquearInventario', 'actualizarStock', 'actualizarMinimo', 'crearMovimiento', 'buscarPorClave', 'leerNetoPorPedido']), true);
+    assert.deepEqual(Object.keys(repositorios).sort(), ['altas', 'cuentas', 'cuentasAdmin', 'edad', 'identidades', 'inventario', 'listados', 'perfilUsuario', 'permisos', 'registro', 'restablecimiento']);
   } finally {
     await sequelize.close();
   }

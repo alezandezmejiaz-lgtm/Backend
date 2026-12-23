@@ -28,5 +28,13 @@ export function registrarRutasAdministracion({ app, express, controlador }) {
     app.get('/api/admin/roles/:rol/permisos', controlador.autenticarAdmin, controlador.consultarPermisosRol);
     app.put('/api/admin/roles/:rol/permisos/:codigo', controlador.autenticarAdmin, corto, controlador.modificarPermisoRol);
   }
+  if (typeof controlador.listarInventario === 'function') {
+    app.get('/api/admin/inventario', controlador.autenticarAdmin, controlador.listarInventario);
+    app.get('/api/admin/inventario/:id_producto/movimientos', controlador.autenticarAdmin, controlador.listarMovimientosInventario);
+    app.post('/api/admin/inventario/:id_producto/entradas', controlador.autenticarAdmin, corto, controlador.registrarEntradaInventario);
+    app.post('/api/admin/inventario/:id_producto/salidas', controlador.autenticarAdmin, corto, controlador.registrarSalidaInventario);
+    app.post('/api/admin/inventario/:id_producto/ajustes', controlador.autenticarAdmin, corto, controlador.registrarAjusteInventario);
+    app.put('/api/admin/inventario/:id_producto/minimo', controlador.autenticarAdmin, corto, controlador.definirMinimoInventario);
+  }
   if (typeof controlador.emitirRestablecimiento === 'function') app.post('/api/admin/cuentas/:id/codigo-restablecimiento', controlador.exigirRestablecedor, corto, controlador.emitirRestablecimiento);
 }

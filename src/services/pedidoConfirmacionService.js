@@ -8,6 +8,7 @@
 import { ErrorPedido } from './pedidoService.js';
 // Error del repositorio de pedidos, para distinguir interbloqueos y esperas de bloqueo.
 import { ErrorPedidoRepository } from '../repositories/pedidoRepository.js';
+import { bloquearYDescontar, registrarMovimientosVenta } from './inventarioPedidoService.js';
 // Validación estructural del identificador y del cuerpo.
 import { validarConfirmacion } from '../validators/pedidoConfirmacionValidator.js';
 // Validación del identificador BIGINT en texto.
@@ -189,25 +190,18 @@ export function crearConfirmacionPedidoService({ repositorio, enTransaccion, aho
     // La edad del titular debe estar comprobada en el puerto.
     await comprobarEdad(pedido.id_usuario);
     // Bloquea los inventarios en orden ascendente y comprueba el stock antes de escribir nada.
-    for (const [idProducto, cantidad] of productos) {
-      // Lee y bloquea el inventario del producto.
-      const stock = await repositorio.bloquearInventario(idProducto, t);
-      // Sin fila de inventario el producto no está disponible.
-      if (stock === null) throw new ErrorPedido(409, 'producto_no_disponible');
-      // Con menos existencias que las pedidas se rechaza sin descontar nada.
-      if (stock < cantidad) throw new ErrorPedido(409, 'stock_insuficiente');
-    }
     // Fecha de la operación, igual a T0.
     const fecha = new Date(T0 * 1000);
+    // Lee y bloquea el inventario del producto.
+    // Sin fila de inventario el producto no está disponible.
+    // Con menos existencias que las pedidas se rechaza sin descontar nada.
     // Descuenta cada producto con UPDATE condicionado y exige una sola fila afectada.
-    for (const [idProducto, cantidad] of productos) {
-      // Si la fila afectada no es exactamente una, el stock cambió y se revierte todo.
-      if ((await repositorio.descontarStock(idProducto, cantidad, fecha, t)) !== 1) throw new ErrorPedido(409, 'stock_insuficiente');
-    }
+    // Si la fila afectada no es exactamente una, el stock cambió y se revierte todo.
+    await bloquearYDescontar({ repositorio, productos, fecha }, t);
     // Cambia el estado solo si sigue pendiente; otra cantidad de filas indica que otro actor lo cambió.
     if ((await repositorio.actualizarEstadoPedido(idPedido, 'pendiente', 'confirmado', fecha, t)) !== 1) throw new ErrorPedido(409, 'estado_cambiado');
     // Registra un movimiento de venta negativo por producto, referido al pedido y al administrador.
-    await repositorio.crearMovimientos(productos.map(([idProducto, cantidad]) => ({ id_producto: idProducto, id_usuario: idAdministrador, tipo: 'venta', cantidad_cambio: -cantidad, motivo: 'confirmacion_pedido', referencia_tipo: 'pedido', referencia_id: idPedido, fecha, created_at: fecha, updated_at: fecha })), t);
+    await registrarMovimientosVenta({ repositorio, idPedido, productos, idActor: idAdministrador, fecha }, t);
     // Registra el cambio de estado pendiente → confirmado con el administrador como actor.
     await repositorio.crearHistorial({ id_pedido: idPedido, id_usuario: idAdministrador, estado_anterior: 'pendiente', estado_nuevo: 'confirmado', motivo: null, fecha_cambio: fecha, created_at: fecha, updated_at: fecha }, t);
     // Audita la confirmación solo con estados, identificadores y cantidades, sin datos personales.

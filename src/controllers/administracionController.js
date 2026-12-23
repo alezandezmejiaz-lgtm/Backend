@@ -15,7 +15,7 @@ const PERMISO_RESTABLECER = 'cuentas.acceso.restablecer';
 // Crea los manejadores del panel; "resolverOrigen" es opcional y por defecto usa la direccion de la conexion directa.
 // TSK-116: "verificacionEdad" es opcional; sin el no se exponen los manejadores de la verificacion de edad presencial.
 // TSK-118: "restablecimiento" es opcional; sin el no se expone la emision del codigo de restablecimiento (OP7).
-export function crearAdministracionController({ sesion, administracion, resolverOrigen = origenDirecto, verificacionEdad, restablecimiento, cuentasAdmin }) {
+export function crearAdministracionController({ sesion, administracion, resolverOrigen = origenDirecto, verificacionEdad, restablecimiento, cuentasAdmin, inventario }) {
   // Responde errores esperados con su codigo y los demas sin detalles.
   const responderError = (res, error) => res.status(error?.estado ?? 503).json({ error: error?.codigo && error?.estado ? error.codigo : 'no_disponible' });
   // Envuelve un manejador asincrono con la respuesta de error.
@@ -103,7 +103,7 @@ export function crearAdministracionController({ sesion, administracion, resolver
       // Emite el codigo y responde 201 con el codigo (unica respuesta que lo contiene), su vigencia y el vencimiento; la cabecera no-store la fija la aplicacion.
       emitirRestablecimiento: manejar(async (req, res) => res.status(201).json(await restablecimiento.emitir({ idAdministrador: res.locals.usuario.id_usuario, idUsuario: req.params.id, entrada: req.body })))
     }),
-    ...(cuentasAdmin === undefined ? {} : {
+    ...(cuentasAdmin === undefined && inventario === undefined ? {} : {
       autenticarAdmin: async (req, res, next) => {
         try {
           res.locals.usuario = await sesion.autenticar(tokenDe(req));
@@ -112,7 +112,17 @@ export function crearAdministracionController({ sesion, administracion, resolver
           if (!error?.estado) console.log(`Fallo interno: ${error?.original?.code ?? error?.name ?? 'error'}`);
           responderError(res, error);
         }
-      },
+      }
+    }),
+    ...(inventario === undefined ? {} : {
+      listarInventario: manejar(async (req, res) => res.status(200).json(await inventario.listarExistencias(res.locals.usuario, req.query))),
+      listarMovimientosInventario: manejar(async (req, res) => res.status(200).json(await inventario.listarMovimientos(res.locals.usuario, req.params.id_producto, req.query))),
+      registrarEntradaInventario: manejar(async (req, res) => { const r = await inventario.registrarEntrada(res.locals.usuario, req.params.id_producto, req.body); res.status(r.repetida ? 200 : 201).json(r); }),
+      registrarSalidaInventario: manejar(async (req, res) => { const r = await inventario.registrarSalida(res.locals.usuario, req.params.id_producto, req.body); res.status(r.repetida ? 200 : 201).json(r); }),
+      registrarAjusteInventario: manejar(async (req, res) => { const r = await inventario.registrarAjuste(res.locals.usuario, req.params.id_producto, req.body); res.status(r.repetida ? 200 : 201).json(r); }),
+      definirMinimoInventario: manejar(async (req, res) => res.status(200).json(await inventario.definirMinimo(res.locals.usuario, req.params.id_producto, req.body)))
+    }),
+    ...(cuentasAdmin === undefined ? {} : {
       listarCuentas: manejar(async (req, res) => res.status(200).json(await cuentasAdmin.listarCuentas(res.locals.usuario, req.query))),
       detalleCuenta: manejar(async (req, res) => res.status(200).json(await cuentasAdmin.detalleCuenta(res.locals.usuario, req.params.id))),
       crearCuentaAdministrativa: manejar(async (req, res) => res.status(201).json(await cuentasAdmin.crearCuentaAdministrativa(res.locals.usuario, req.body))),

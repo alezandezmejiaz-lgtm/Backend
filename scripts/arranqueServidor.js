@@ -36,6 +36,7 @@ import { leerClaveRestablecimiento, leerClaveRevocacion, leerClavesJwt } from '.
 import { crearEdadRepository } from '../src/repositories/edadRepository.js';
 import { crearRestablecimientoRepository } from '../src/repositories/restablecimientoRepository.js';
 import { crearCuentasAdminRepository } from '../src/repositories/cuentasAdminRepository.js';
+import { crearInventarioRepository } from '../src/repositories/inventarioRepository.js';
 import { crearPerfilUsuarioRepository } from '../src/repositories/perfilUsuarioRepository.js';
 // Repositorios.
 import { crearCatalogoRepository } from '../src/repositories/catalogoRepository.js';
@@ -378,6 +379,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     edad: crearEdadRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, auditoriaModel }),
     restablecimiento: crearRestablecimientoRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, auditoriaModel }),
     cuentasAdmin: crearCuentasAdminRepository({ sequelize, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel }),
+    inventario: crearInventarioRepository({ sequelize, inventarioModel: modelos.inventarioModel, movimientoModel }),
     perfilUsuario: crearPerfilUsuarioRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel })
   };
   // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
