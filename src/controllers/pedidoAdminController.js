@@ -8,7 +8,7 @@ const PERMISO_CONFIRMAR = 'pedidos.confirmar';
 const tokenDe = (req) => /^Bearer ([A-Za-z0-9._-]{20,2000})$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
 
 // Crea los manejadores de E8 con la sesión administrativa y el servicio de confirmación inyectados.
-export function crearPedidoAdminController({ sesion, confirmacion, cancelacion }) {
+export function crearPedidoAdminController({ sesion, confirmacion, cancelacion, gestion }) {
   // Responde errores esperados con su código, detalle y espera sugerida; los demás, sin detalles. Nunca se almacena en caché.
   const responderError = (res, error) => {
     // Un error esperado trae estado y código.
@@ -60,6 +60,33 @@ export function crearPedidoAdminController({ sesion, confirmacion, cancelacion }
       const resultado = await confirmacion.confirmar(req.params.id, req.body, res.locals.usuario.id_usuario);
       // Responde sin caché, porque contiene datos del pedido.
       res.set('Cache-Control', 'no-store').status(200).json({ pedido: resultado.pedido, idempotente: resultado.idempotente });
+    }),
+    ...(gestion === undefined ? {} : {
+      autenticarGestor: async (req, res, next) => {
+        try {
+          res.locals.usuario = await sesion.autenticar(tokenDe(req));
+          next();
+        } catch (error) {
+          if (!error?.estado) console.log(`Fallo interno: ${error?.name ?? 'error'}`);
+          responderError(res, error);
+        }
+      },
+      iniciarPreparacion: manejar(async (req, res) => {
+        const resultado = await gestion.iniciarPreparacion(res.locals.usuario, req.params.id, req.body);
+        res.set('Cache-Control', 'no-store').status(200).json({ pedido: resultado.pedido, idempotente: resultado.idempotente });
+      }),
+      marcarListo: manejar(async (req, res) => {
+        const resultado = await gestion.marcarListo(res.locals.usuario, req.params.id, req.body);
+        res.set('Cache-Control', 'no-store').status(200).json({ pedido: resultado.pedido, idempotente: resultado.idempotente });
+      }),
+      entregar: manejar(async (req, res) => {
+        const resultado = await gestion.entregar(res.locals.usuario, req.params.id, req.body);
+        res.set('Cache-Control', 'no-store').status(200).json({ pedido: resultado.pedido, idempotente: resultado.idempotente });
+      }),
+      registrarIncidencia: manejar(async (req, res) => {
+        const resultado = await gestion.registrarIncidencia(res.locals.usuario, req.params.id, req.body);
+        res.set('Cache-Control', 'no-store').status(200).json({ pedido: resultado.pedido, idempotente: resultado.idempotente });
+      })
     }),
     ...(cancelacion === undefined ? {} : {
       autenticarCancelador: async (req, res, next) => {

@@ -6,5 +6,11 @@ export function registrarRutasPedidoAdmin({ app, express, controlador }) {
   const cuerpo = express.json({ limit: '4kb' });
   // Confirmación: se autoriza al Administrador con su permiso antes de leer el cuerpo y solo después se interpreta el JSON.
   app.post('/api/admin/pedidos/:id/confirmacion', controlador.exigirConfirmador, cuerpo, controlador.confirmar);
+  if (typeof controlador.iniciarPreparacion === 'function') {
+    app.post('/api/admin/pedidos/:id/preparacion', controlador.autenticarGestor, cuerpo, controlador.iniciarPreparacion);
+    app.post('/api/admin/pedidos/:id/listo', controlador.autenticarGestor, cuerpo, controlador.marcarListo);
+    app.post('/api/admin/pedidos/:id/entrega', controlador.autenticarGestor, cuerpo, controlador.entregar);
+    app.post('/api/admin/pedidos/:id/incidencia', controlador.autenticarGestor, cuerpo, controlador.registrarIncidencia);
+  }
   if (typeof controlador.cancelar === 'function') app.post('/api/admin/pedidos/:id/cancelacion', controlador.autenticarCancelador, cuerpo, controlador.cancelar);
 }

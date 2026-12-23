@@ -90,6 +90,7 @@ test('la composición real expone las rutas de edad, restablecimiento y canje si
   assert.deepEqual(await pedir('POST', '/api/cobertura/validacion', { latitud: 'x', longitud: '1' }), [400, { error: 'entrada_invalida' }]);
   for (const [metodo, ruta, cuerpo] of [['GET', '/api/admin/configuracion'], ['PATCH', '/api/admin/configuracion', { nombre_comercial: 'N' }]]) assert.deepEqual(await pedir(metodo, ruta, cuerpo), [401, { error: 'sesion_no_valida' }], `${metodo} ${ruta}`);
   for (const [metodo, ruta, cuerpo] of [['GET', '/api/admin/clientes'], ['GET', '/api/admin/clientes/2'], ['GET', '/api/admin/clientes/2/pedidos'], ['PATCH', '/api/admin/clientes/2', { telefono: '0990000000' }]]) assert.deepEqual(await pedir(metodo, ruta, cuerpo), [401, { error: 'sesion_no_valida' }], `${metodo} ${ruta}`);
+  for (const accion of ['preparacion', 'listo', 'entrega', 'incidencia']) assert.deepEqual(await pedir('POST', `/api/admin/pedidos/5/${accion}`, accion === 'incidencia' ? { motivo: 'x' } : undefined), [401, { error: 'sesion_no_valida' }], accion);
   assert.deepEqual(await pedir('POST', '/api/admin/cuentas/2/otra-ruta'), [404, { error: 'no_encontrado' }]);
   assert.deepEqual(await pedir('GET', '/api/usuarios/perfil'), [401, { error: 'sesion_no_valida' }]);
 });

@@ -41,6 +41,7 @@ import { crearDireccionRepository } from '../src/repositories/direccionRepositor
 import { crearDireccionUsuarioRepository } from '../src/repositories/direccionUsuarioRepository.js';
 import { crearConfiguracionRepository } from '../src/repositories/configuracionRepository.js';
 import { crearClientesRepository } from '../src/repositories/clientesRepository.js';
+import { crearPedidoGestionRepository } from '../src/repositories/pedidoGestionRepository.js';
 import { definirDireccionModel } from '../src/models/direccionModel.js';
 import { crearPerfilUsuarioRepository } from '../src/repositories/perfilUsuarioRepository.js';
 // Repositorios.
@@ -410,7 +411,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     // Registro de pedidos (E1): sin verificarEdad ni push salvo que el launcher aislado lo entregue.
     pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository, leerDireccion: direccionRepository.leerCoordenadas, ...(verificarEdad ? { verificarEdad } : {}) },
     // Confirmacion de pedidos (E8): igual que E1 respecto de la edad.
-    pedidosAdmin: { repositorio: pedidoRepository, ...(verificarEdad ? { verificarEdad } : {}) },
+    pedidosAdmin: { repositorio: pedidoRepository, repositorioPagos: crearPedidoGestionRepository({ pagoModel: modelosPedido.pagoModel }), ...(verificarEdad ? { verificarEdad } : {}) },
     // Consultas de pedidos (E2, E3, E6 y E7).
     pedidosConsulta: { repositorio: pedidoConsultaRepository },
     coberturaValidacion: {}
