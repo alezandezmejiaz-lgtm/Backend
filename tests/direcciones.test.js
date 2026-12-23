@@ -209,16 +209,16 @@ test('DELETE: si la base rechaza el borrado por la clave foránea (1451) respond
   assert.deepEqual([direcciones.length, auditorias.length], [1, 0]);
 });
 
-test('límite de direcciones por Usuario: la undécima responde 409 limite_direcciones y dos altas concurrentes no superan el tope', async (t) => {
-  assert.equal(LIMITE_DIRECCIONES, 10);
-  const nueve = Array.from({ length: 9 }, (_, i) => fila(String(i + 10), '2'));
-  const { pedir, sesionUsuario, direcciones } = await montar(t, { direcciones: nueve });
+test('límite de cinco direcciones por Usuario: la sexta responde 409 limite_direcciones y dos altas concurrentes no superan el tope', async (t) => {
+  assert.equal(LIMITE_DIRECCIONES, 5);
+  const cuatro = Array.from({ length: 4 }, (_, i) => fila(String(i + 10), '2'));
+  const { pedir, sesionUsuario, direcciones } = await montar(t, { direcciones: cuatro });
   const token = await sesionUsuario();
   const carrera = await Promise.all([1, 2].map((n) => pedir('POST', BASE, { token, cuerpo: { direccion: `Concurrente ${n}` } })));
   assert.deepEqual(carrera.map((r) => r.estado).sort(), [201, 409]);
   assert.deepEqual(carrera.filter((r) => r.estado === 409).map((r) => r.cuerpo), [{ error: 'limite_direcciones' }]);
-  assert.equal(propias(direcciones).length, 10);
-  assert.deepEqual(resumen(await pedir('POST', BASE, { token, cuerpo: { direccion: 'Once' } })), error(409, 'limite_direcciones'));
+  assert.equal(propias(direcciones).length, 5);
+  assert.deepEqual(resumen(await pedir('POST', BASE, { token, cuerpo: { direccion: 'Sexta' } })), error(409, 'limite_direcciones'));
   await pedir('DELETE', `${BASE}/10`, { token });
   assert.equal((await pedir('POST', BASE, { token, cuerpo: { direccion: 'Cabe de nuevo' } })).estado, 201);
 });

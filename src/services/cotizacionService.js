@@ -19,6 +19,7 @@ import { MAXIMO_CENTIMOS, centimosATexto, textoACentimos } from '../utils/centim
 // Validación del identificador BIGINT en texto.
 import { esIdentificadorValido } from '../utils/identificador.js';
 import { resolverEntregaDomicilio } from './coberturaService.js';
+import { costoEntregaCentimos, leerCostoDomicilio } from '../utils/entrega.js';
 
 // Estados del pedido que acepta el esquema aprobado (ENUM de pedidos.estado).
 const ESTADOS_PEDIDO = new Set(['pendiente', 'confirmado', 'en_preparacion', 'preparado', 'entregado', 'cancelado']);
@@ -44,7 +45,8 @@ function aIso(segundos) {
 }
 
 // Crea el servicio; la clave y la duración se inyectan y no tienen valor por defecto: si faltan, toda cotización responde 503.
-export function crearCotizacionService({ configuracion, leerProductosPorIds, leerExistenciasPorIds, buscarPedidoPorCodigo, ahoraSegundos, generarIdCotizacion = generarIdAleatorio, cobertura, leerDireccion } = {}) { // El objeto vacío lleva al error de composición.
+export function crearCotizacionService({ configuracion, leerProductosPorIds, leerExistenciasPorIds, buscarPedidoPorCodigo, ahoraSegundos, generarIdCotizacion = generarIdAleatorio, cobertura, leerDireccion, costoEntregaDomicilio } = {}) { // El objeto vacío lleva al error de composición.
+  const costoDomicilio = leerCostoDomicilio(costoEntregaDomicilio);
   if ((cobertura !== undefined && typeof cobertura?.evaluar !== 'function') || (leerDireccion !== undefined && typeof leerDireccion !== 'function')) throw new TypeError('Dependencias de cotización incompletas.');
   // Las dos funciones de lectura de datos y de reloj son imprescindibles: su ausencia es un error de composición, no de configuración.
   if (typeof leerProductosPorIds !== 'function' || typeof ahoraSegundos !== 'function' || typeof generarIdCotizacion !== 'function') throw new TypeError('Dependencias de cotización incompletas.');
@@ -207,7 +209,7 @@ export function crearCotizacionService({ configuracion, leerProductosPorIds, lee
       lineas.push({ id_producto, nombre: producto.nombre, cantidad, precioCentimos: precio, precio_unitario: centimosATexto(precio), subtotal: centimosATexto(subtotalLinea), marcaDisponible: producto.disponible });
     }
     // Retiro: sin costo de entrega (el domicilio ya se respondió arriba).
-    const costoEntrega = 0n;
+    const costoEntrega = costoEntregaCentimos(datos.modalidad_entrega, costoDomicilio);
     // Total en céntimos.
     const total = subtotal + costoEntrega;
     // El total debe ser positivo (pagos.monto > 0) y caber en DECIMAL(12,2).

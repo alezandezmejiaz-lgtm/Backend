@@ -3,7 +3,7 @@ import { leerPunto } from '../utils/coordenadas.js';
 import { esTextoDeColumna } from '../validators/registroValidator.js';
 import { esIdentificadorValido } from '../utils/identificador.js';
 
-export const LIMITE_DIRECCIONES = 10;
+export const LIMITE_DIRECCIONES = 5;
 
 const MAXIMO_TEXTO = 255;
 const MAXIMO_INTENTOS = 3;

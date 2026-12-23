@@ -224,7 +224,7 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     // Sin configuración válida el registro se rechaza.
     if (negocio === null) throw mutable(409, 'horario_no_configurado');
     // El retiro debe estar habilitado; si no, la configuración no permite este registro.
-    if (negocio.modalidades[carga.modalidad_entrega] !== true) throw mutable(409, 'horario_no_configurado');
+    if (carga.modalidad_entrega === 'domicilio' ? negocio.modalidades.domicilio === false : negocio.modalidades.retiro !== true) throw mutable(409, 'horario_no_configurado');
     // El efectivo debe estar habilitado en la configuración.
     if (negocio.metodos.efectivo !== true) throw mutable(422, 'metodo_pago_no_habilitado');
     // El horario debe permitir el registro en este instante.

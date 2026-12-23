@@ -622,3 +622,10 @@ test('Q-09 el servicio de cotización no tiene operaciones de escritura ni de pe
   // El objeto está congelado.
   assert.equal(Object.isFrozen(servicio), true);
 });
+
+test('Q-05 el retiro cotiza sin costo de entrega y el costo de domicilio inválido es un error de composición', async () => {
+  const { servicio } = montar();
+  const { cotizacion } = await servicio.cotizar(cuerpo(), '7');
+  assert.deepEqual([cotizacion.costo_entrega, cotizacion.subtotal, cotizacion.total_cotizado], ['0.00', '26.00', '26.00']);
+  for (const costoEntregaDomicilio of ['0.00', '', 'x', 5, '1.234']) assert.throws(() => crearCotizacionService({ configuracion: CONFIGURACION, leerProductosPorIds: async () => [], ahoraSegundos: () => 1, costoEntregaDomicilio }), TypeError);
+});

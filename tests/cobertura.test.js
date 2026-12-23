@@ -9,6 +9,7 @@ import { crearCotizacionService } from '../src/services/cotizacionService.js';
 import { crearPedidoService, ErrorPedido } from '../src/services/pedidoService.js';
 import { BORDE_INCLUSIVO, ErrorCobertura, RUTA_COBERTURA_PREDETERMINADA, coordenadasValidas, interpretarGeoJson, leerPoligonoDesdeArchivo, puntoDentro } from '../src/utils/cobertura.js';
 import { crearGestorToken } from '../src/utils/cotizacionToken.js';
+import { COSTO_ENTREGA_DOMICILIO, COSTO_ENTREGA_RETIRO, costoEntregaCentimos, leerCostoDomicilio } from '../src/utils/entrega.js';
 import { CLAVE, CONFIGURACION, INICIO, configuracionAbierta, crearAlmacen, cuerpoPedido, emitirCotizacion } from './dobles/pedidoDobles.js';
 
 const cuadrado = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
@@ -191,11 +192,26 @@ test('cotización a domicilio dentro de Junín: continúa, firma id_direccion y 
   const { servicio, llamadas } = montarCotizacion();
   const { cotizacion } = await servicio.cotizar(cuerpoCotizacion(), '7');
   assert.deepEqual(llamadas.direccion, [['5', '7']]);
-  assert.deepEqual([cotizacion.modalidad_entrega, cotizacion.costo_entrega, cotizacion.subtotal, cotizacion.total_cotizado], ['domicilio', '0.00', '26.00', '26.00']);
+  assert.deepEqual([cotizacion.modalidad_entrega, cotizacion.costo_entrega, cotizacion.subtotal, cotizacion.total_cotizado], ['domicilio', '5.00', '26.00', '31.00']);
   assert.deepEqual(Object.keys(cotizacion).sort(), ['avisos', 'costo_entrega', 'detalles', 'emitida_en', 'hora_servidor', 'id_cotizacion', 'modalidad_entrega', 'subtotal', 'token', 'total_cotizado', 'vigencia_segundos', 'vigente_hasta']);
   const verificada = crearGestorToken({ claves: { k1: CLAVE }, kidActivo: 'k1' }).verificar(cotizacion.token, { idUsuario: '7', ahoraSegundos: INICIO });
   assert.equal(verificada.valido, true);
   assert.deepEqual([verificada.carga.id_direccion, verificada.carga.punto_entrega], ['5', CENTRO_JUNIN]);
+  assert.deepEqual([verificada.carga.subtotal, verificada.carga.costo_entrega, verificada.carga.total], ['26.00', '5.00', '31.00']);
+});
+
+test('costo de entrega: 5.00 en domicilio y 0.00 en retiro con aritmética decimal exacta, y costo configurable y validado', async () => {
+  const { servicio } = montarCotizacion();
+  const lineas = [{ id_producto: '1', cantidad: 3 }];
+  const domicilio = (await servicio.cotizar(cuerpoCotizacion({ detalles: lineas }), '7')).cotizacion;
+  assert.deepEqual([domicilio.subtotal, domicilio.costo_entrega, domicilio.total_cotizado], ['31.50', '5.00', '36.50']);
+  const retiro = (await servicio.cotizar({ modalidad_entrega: 'retiro', detalles: lineas }, '7')).cotizacion;
+  assert.deepEqual([retiro.subtotal, retiro.costo_entrega, retiro.total_cotizado], ['31.50', '0.00', '31.50']);
+  assert.deepEqual([COSTO_ENTREGA_DOMICILIO, COSTO_ENTREGA_RETIRO, leerCostoDomicilio(), leerCostoDomicilio('7.5'), costoEntregaCentimos('domicilio', 500n), costoEntregaCentimos('retiro', 500n)], ['5.00', '0.00', 500n, 750n, 500n, 0n]);
+  for (const invalido of ['', '0', '0.00', '-1', '1.234', '5,00', 5, null, 'abc']) assert.throws(() => leerCostoDomicilio(invalido), TypeError, String(invalido));
+  const propio = crearCotizacionService({ configuracion: CONFIGURACION, leerProductosPorIds: async (ids) => PRODUCTOS.filter((p) => ids.includes(p.id_producto)), ahoraSegundos: () => INICIO, generarIdCotizacion: () => 'AAAAAAAAAAAAAAAAAAAAAA', cobertura: COBERTURA_REAL(), leerDireccion: async () => CENTRO_JUNIN, costoEntregaDomicilio: '7.25' });
+  assert.deepEqual([(await propio.cotizar(cuerpoCotizacion({ detalles: lineas }), '7')).cotizacion.total_cotizado], ['38.75']);
+  assert.throws(() => crearCotizacionService({ configuracion: CONFIGURACION, leerProductosPorIds: async () => [], ahoraSegundos: () => 1, costoEntregaDomicilio: '0.00' }), TypeError);
 });
 
 test('cotización a domicilio: fuera de Junín (incluida Calceta) 422, sin ubicación 422, inválida o inexistente 400, sin polígono 409 y fallo de lectura 503 sin datos', async () => {
@@ -231,7 +247,8 @@ test('token: punto_entrega solo en domicilio, con texto decimal en rango', () =>
 });
 
 const edadVerificada = async () => ({ resultado: 'verificada', metodo: 'doble_prueba' });
-const DOMICILIO_HABILITADO = configuracionAbierta({ modalidades_json: { retiro: true, domicilio: true } });
+const DOMICILIO_HABILITADO = configuracionAbierta({ modalidades_json: { retiro: true } });
+const DOMICILIO_EXPLICITO = configuracionAbierta({ modalidades_json: { retiro: true, domicilio: true } });
 
 function montarPedido({ cobertura = COBERTURA_REAL(), direccion = CENTRO_JUNIN, configuracion = DOMICILIO_HABILITADO, sinLector = false } = {}) {
   const almacen = crearAlmacen({ configuracion });
@@ -251,14 +268,15 @@ function montarPedido({ cobertura = COBERTURA_REAL(), direccion = CENTRO_JUNIN, 
   return { servicio, almacen, llamadas, estado };
 }
 
-const cotizacionDomicilio = (cambios = {}) => emitirCotizacion({ modalidad_entrega: 'domicilio', id_direccion: '5', cambios: { punto_entrega: CENTRO_JUNIN, ...cambios } });
+const cotizacionDomicilio = (cambios = {}) => ({ ...emitirCotizacion({ modalidad_entrega: 'domicilio', id_direccion: '5', cambios: { punto_entrega: CENTRO_JUNIN, costo_entrega: '5.00', total: '31.00', ...cambios } }), total: '31.00' });
 const sinEscrituras = (almacen) => { for (const [tabla, filas] of Object.entries(almacen.confirmado)) assert.equal(filas.length, 0, tabla); };
 
 test('pedido a domicilio dentro de Junín: se registra con id_direccion, costo firmado, y el reenvío es idempotente', async () => {
   const { servicio, almacen, llamadas } = montarPedido();
   const { token, total } = cotizacionDomicilio();
   const resultado = await servicio.registrar(cuerpoPedido(token, total, { id_direccion: '5' }), '7');
-  assert.deepEqual([resultado.idempotente, resultado.pedido.modalidad_entrega, resultado.pedido.costo_entrega, resultado.pedido.estado], [false, 'domicilio', '0.00', 'pendiente']);
+  assert.deepEqual([resultado.idempotente, resultado.pedido.modalidad_entrega, resultado.pedido.costo_entrega, resultado.pedido.estado], [false, 'domicilio', '5.00', 'pendiente']);
+  assert.deepEqual([resultado.pedido.subtotal, resultado.pedido.total, resultado.pedido.pago.monto, almacen.confirmado.pedidos[0].costo_entrega, almacen.confirmado.pedidos[0].total, almacen.confirmado.pagos[0].monto], ['26.00', '31.00', '31.00', '5.00', '31.00', '31.00']);
   assert.deepEqual([almacen.confirmado.pedidos[0].id_direccion, almacen.confirmado.pedidos[0].modalidad_entrega], ['5', 'domicilio']);
   assert.deepEqual(llamadas, [['5', '7']]);
   const repetido = await servicio.registrar(cuerpoPedido(token, total, { id_direccion: '5' }), '7');
@@ -290,6 +308,8 @@ test('pedido a domicilio: sin polígono o sin lector 409 cobertura_no_configurad
   await assert.rejects(servicio.registrar(cuerpoPedido(token, total), '7'), { estado: 422, codigo: 'cotizacion_invalida' });
   assert.equal(llamadas.length, 0);
   sinEscrituras(almacen);
+  const explicito = montarPedido({ configuracion: DOMICILIO_EXPLICITO });
+  assert.equal((await explicito.servicio.registrar(cuerpoPedido(token, total, { id_direccion: '5' }), '7')).pedido.total, '31.00');
   const deshabilitado = montarPedido({ configuracion: configuracionAbierta() });
   await assert.rejects(deshabilitado.servicio.registrar(cuerpoPedido(token, total, { id_direccion: '5' }), '7'), { estado: 409, codigo: 'horario_no_configurado' });
   sinEscrituras(deshabilitado.almacen);

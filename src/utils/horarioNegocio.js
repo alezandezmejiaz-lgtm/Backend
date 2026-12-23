@@ -107,6 +107,15 @@ function interpretarBanderas(valor, claves) {
   return Object.fromEntries(claves.map((clave) => [clave, objeto[clave]]));
 }
 
+function interpretarModalidades(valor) {
+  const objeto = leerJson(valor);
+  if (!esObjeto(objeto) || typeof objeto.retiro !== 'boolean') return null;
+  const claves = Object.keys(objeto);
+  if (claves.some((clave) => clave !== 'retiro' && clave !== 'domicilio')) return null;
+  if (Object.hasOwn(objeto, 'domicilio') && typeof objeto.domicilio !== 'boolean') return null;
+  return { retiro: objeto.retiro, domicilio: Object.hasOwn(objeto, 'domicilio') ? objeto.domicilio : null };
+}
+
 // Interpreta la fila completa de configuracion_negocio; devuelve null ante cualquier ausencia o invalidez (cierre por defecto).
 export function interpretarConfiguracionNegocio(fila) {
   // Sin fila no hay configuración.
@@ -114,7 +123,7 @@ export function interpretarConfiguracionNegocio(fila) {
   // Interpreta el horario.
   const horario = interpretarHorario(fila.horarios_json);
   // Interpreta las modalidades.
-  const modalidades = interpretarBanderas(fila.modalidades_json, ['retiro', 'domicilio']);
+  const modalidades = interpretarModalidades(fila.modalidades_json);
   // Interpreta los métodos de pago.
   const metodos = interpretarBanderas(fila.metodos_pago_json, ['efectivo', 'banca_movil']);
   // Si cualquiera es inválida, toda la configuración lo es.

@@ -342,3 +342,21 @@ test('Q-10 el token de cotización, el de sesión y las claves no aparecen en lo
     assert.equal(linea.includes('secreto-interno'), false);
   }
 });
+
+test('Q-05 domicilio por HTTP: total con 5.00 de entrega dentro de Junín, 422 fuera, 409 sin lector y retiro sin costo', async (t) => {
+  const direcciones = { 5: { latitud: '-0.93440000', longitud: '-80.21280000' }, 6: { latitud: '-0.84500000', longitud: '-80.16000000' } };
+  const { pedir, iniciarSesion } = await montar(t, { cotizaciones: cotizacionesCompletas({ leerDireccion: async (id) => direcciones[id] ?? null }) });
+  const token = await iniciarSesion();
+  const dentro = await pedir('POST', '/api/cotizaciones', { cuerpo: cuerpo({ modalidad_entrega: 'domicilio', id_direccion: '5' }), token });
+  const datos = dentro.cuerpo.cotizacion ?? dentro.cuerpo;
+  assert.deepEqual([dentro.estado, datos.subtotal, datos.costo_entrega, datos.total_cotizado], [200, '26.00', '5.00', '31.00']);
+  const fuera = await pedir('POST', '/api/cotizaciones', { cuerpo: cuerpo({ modalidad_entrega: 'domicilio', id_direccion: '6' }), token });
+  assert.deepEqual([fuera.estado, fuera.cuerpo], [422, { error: 'fuera_de_cobertura' }]);
+  const retiro = await pedir('POST', '/api/cotizaciones', { cuerpo: cuerpo(), token });
+  const datosRetiro = retiro.cuerpo.cotizacion ?? retiro.cuerpo;
+  assert.deepEqual([retiro.estado, datosRetiro.costo_entrega, datosRetiro.total_cotizado], [200, '0.00', '26.00']);
+  const sin = await montar(t, { cotizaciones: cotizacionesCompletas() });
+  const tokenSin = await sin.iniciarSesion();
+  const rechazo = await sin.pedir('POST', '/api/cotizaciones', { cuerpo: cuerpo({ modalidad_entrega: 'domicilio', id_direccion: '5' }), token: tokenSin });
+  assert.deepEqual([rechazo.estado, rechazo.cuerpo], [409, { error: 'cobertura_no_configurada' }]);
+});

@@ -101,7 +101,9 @@ test('interpretarConfiguracionNegocio exige las tres columnas válidas y entrega
   // Sin fila definida, también.
   assert.equal(interpretarConfiguracionNegocio(undefined), null);
   // Una sola columna inválida invalida toda la configuración (JSON ilegible, día 7, valores no booleanos, claves de más).
-  for (const cambios of [{ horarios_json: null }, { horarios_json: '{no-json' }, { horarios_json: { zona: ZONA, dias: [{ dia: 7, abre: '14:00', cierra: '24:00' }] } }, { modalidades_json: { retiro: true } }, { modalidades_json: { retiro: 1, domicilio: 0 } }, { metodos_pago_json: { efectivo: true, banca_movil: false, otro: true } }, { metodos_pago_json: 'x' }]) assert.equal(interpretarConfiguracionNegocio(configuracionAbierta(cambios)), null);
+  for (const cambios of [{ horarios_json: null }, { horarios_json: '{no-json' }, { horarios_json: { zona: ZONA, dias: [{ dia: 7, abre: '14:00', cierra: '24:00' }] } }, { modalidades_json: { domicilio: true } }, { modalidades_json: { retiro: true, domicilio: 'si' } }, { modalidades_json: { retiro: true, domicilio: null } }, { modalidades_json: { retiro: true, domicilio: true, otra: true } }, { modalidades_json: { retiro: 1, domicilio: 0 } }, { metodos_pago_json: { efectivo: true, banca_movil: false, otro: true } }, { metodos_pago_json: 'x' }]) assert.equal(interpretarConfiguracionNegocio(configuracionAbierta(cambios)), null);
+  assert.deepEqual(interpretarConfiguracionNegocio(configuracionAbierta({ modalidades_json: { retiro: true } })).modalidades, { retiro: true, domicilio: null });
+  assert.deepEqual(interpretarConfiguracionNegocio(configuracionAbierta({ modalidades_json: '{"retiro":false,"domicilio":true}' })).modalidades, { retiro: false, domicilio: true });
   // Una fila con horarios_json ausente (propiedad inexistente) también cierra.
   assert.equal(interpretarConfiguracionNegocio({ modalidades_json: { retiro: true, domicilio: false }, metodos_pago_json: { efectivo: true, banca_movil: false } }), null);
 });
