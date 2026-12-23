@@ -4,4 +4,5 @@ export function registrarRutasPedido({ app, express, controlador }) {
   const cuerpo = express.json({ limit: '8kb' });
   // Registro: se autoriza al Usuario antes de leer el cuerpo y solo después se interpreta el JSON.
   app.post('/api/pedidos', controlador.exigirUsuario, cuerpo, controlador.registrar);
+  if (typeof controlador.cancelarPropio === 'function') app.post('/api/pedidos/:id/cancelacion', controlador.exigirUsuario, express.json({ limit: '1kb' }), controlador.cancelarPropio);
 }

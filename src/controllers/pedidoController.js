@@ -5,7 +5,7 @@
 const tokenDe = (req) => /^Bearer ([A-Za-z0-9._-]{20,2000})$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
 
 // Crea los manejadores de E1 con la sesión de Usuario y el servicio de pedidos inyectados.
-export function crearPedidoController({ sesion, pedidos }) {
+export function crearPedidoController({ sesion, pedidos, cancelacion }) {
   // Responde errores esperados con su código, detalle y espera sugerida; los demás, sin detalles. Nunca se almacena en caché.
   const responderError = (res, error) => {
     // Un error esperado trae estado y código; cualquier otro se responde como indisponibilidad genérica.
@@ -51,6 +51,12 @@ export function crearPedidoController({ sesion, pedidos }) {
         responderError(res, error);
       }
     },
+    ...(cancelacion === undefined ? {} : {
+      cancelarPropio: manejar(async (req, res) => {
+        const resultado = await cancelacion.cancelar(res.locals.usuario.id_usuario, req.params.id, req.body);
+        res.set('Cache-Control', 'no-store').status(200).json({ pedido: resultado.pedido, idempotente: resultado.idempotente });
+      })
+    }),
     // Registra el pedido: 201 si es nuevo y 200 si ya existía con el mismo contenido.
     registrar: manejar(async (req, res) => {
       // Delega todas las reglas en el servicio; el titular sale de la sesión.

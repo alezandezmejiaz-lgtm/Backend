@@ -409,7 +409,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     // Cotizaciones (E17).
     cotizaciones: { configuracion: configuracionCotizacion, leerProductosPorIds: catalogoRepository.buscarProductosActivosPorIds, leerExistenciasPorIds: existenciasRepository.leerPorProductos, leerDireccion: direccionRepository.leerCoordenadas },
     // Registro de pedidos (E1): sin verificarEdad ni push salvo que el launcher aislado lo entregue.
-    pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository, leerDireccion: direccionRepository.leerCoordenadas, ...(verificarEdad ? { verificarEdad } : {}) },
+    pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository, cancelacionUsuario: true, leerDireccion: direccionRepository.leerCoordenadas, ...(verificarEdad ? { verificarEdad } : {}) },
     // Confirmacion de pedidos (E8): igual que E1 respecto de la edad.
     pedidosAdmin: { repositorio: pedidoRepository, repositorioPagos: crearPedidoGestionRepository({ pagoModel: modelosPedido.pagoModel }), ...(verificarEdad ? { verificarEdad } : {}) },
     // Consultas de pedidos (E2, E3, E6 y E7).

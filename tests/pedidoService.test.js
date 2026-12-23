@@ -913,3 +913,56 @@ test('el teléfono válido de la prueba coincide con el formato nacional documen
   // El formato aceptado es móvil de 10 dígitos que empieza con 09.
   assert.match(TELEFONO_VALIDO, /^09[0-9]{8}$/);
 });
+
+function conStock(almacen, stocks, lecturas = [], fallo = null) {
+  almacen.repositorio.leerStockProducto = async (idProducto, t) => {
+    lecturas.push([idProducto, typeof t]);
+    if (fallo !== null) throw fallo;
+    return stocks.has(idProducto) ? stocks.get(idProducto) : null;
+  };
+  return lecturas;
+}
+
+test('stock al registrar: con existencias suficientes registra sin reservar ni descontar, y lee cada producto en orden ascendente dentro de la transacción', async () => {
+  const { servicio, almacen } = montar();
+  const stocks = new Map([['1', 2], ['2', 1]]);
+  const lecturas = conStock(almacen, stocks);
+  const resultado = await servicio.registrar(cuerpoPedido(emitirCotizacion().token, '26.00'), '7');
+  assert.deepEqual([resultado.idempotente, resultado.pedido.estado, almacen.confirmado.pedidos.length], [false, 'pendiente', 1]);
+  assert.deepEqual(lecturas, [['1', 'object'], ['2', 'object']]);
+  assert.deepEqual([...stocks], [['1', 2], ['2', 1]]);
+  assert.equal(almacen.llamadas.descontarStock, undefined);
+});
+
+test('stock al registrar: cantidad mayor que las existencias responde 409 stock_insuficiente sin escribir nada; producto sin inventario responde 409 producto_no_disponible', async () => {
+  const corto = montar();
+  conStock(corto.almacen, new Map([['1', 1], ['2', 50]]));
+  esperarError(await rechazo(corto.servicio.registrar(cuerpoPedido(emitirCotizacion().token, '26.00'), '7')), 409, 'stock_insuficiente');
+  sinEscrituras(corto.almacen);
+  const sinInventario = montar();
+  conStock(sinInventario.almacen, new Map([['1', 5]]));
+  esperarError(await rechazo(sinInventario.servicio.registrar(cuerpoPedido(emitirCotizacion().token, '26.00'), '7')), 409, 'producto_no_disponible');
+  sinEscrituras(sinInventario.almacen);
+  const agotado = montar();
+  conStock(agotado.almacen, new Map([['1', 0], ['2', 0]]));
+  esperarError(await rechazo(agotado.servicio.registrar(cuerpoPedido(emitirCotizacion().token, '26.00'), '7')), 409, 'stock_insuficiente');
+});
+
+test('stock al registrar: el pedido ya registrado de la misma compra responde 200 idempotente aunque el stock haya bajado, y un fallo de lectura responde 503 sin escribir', async () => {
+  const { servicio, almacen } = montar();
+  const stocks = new Map([['1', 2], ['2', 1]]);
+  const lecturas = conStock(almacen, stocks);
+  const { token } = emitirCotizacion();
+  assert.equal((await servicio.registrar(cuerpoPedido(token, '26.00'), '7')).idempotente, false);
+  stocks.set('1', 0);
+  stocks.set('2', 0);
+  const antes = lecturas.length;
+  const repetido = await servicio.registrar(cuerpoPedido(token, '26.00'), '7');
+  assert.deepEqual([repetido.idempotente, lecturas.length, almacen.confirmado.pedidos.length], [true, antes, 1]);
+  const falla = montar();
+  conStock(falla.almacen, new Map(), [], new Error('SELECT secreto-interno'));
+  const error = await rechazo(falla.servicio.registrar(cuerpoPedido(emitirCotizacion().token, '26.00'), '7'));
+  esperarError(error, 503, 'no_disponible');
+  assert.equal(JSON.stringify(error).includes('secreto'), false);
+  sinEscrituras(falla.almacen);
+});

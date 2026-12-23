@@ -258,3 +258,15 @@ test('los errores 1213 y 1205 se clasifican y el resto se sanea sin SQL ni causa
   // Un fallo de lectura se sanea.
   await assert.rejects(montar({ pago: modelo({ findOne: mysql(2006) }) }).leerPagoPedido('5', TRANSACCION), (e) => e.codigo === 'lectura_fallida' && !e.message.includes('secreto'));
 });
+
+test('leerStockProducto lee el stock sin bloqueo dentro de la transacción y falla cerrado ante stock inconsistente o identificador inválido', async () => {
+  const inventario = modelo({ findOne: { stock_actual: 4 } });
+  const repo = montar({ inventario });
+  assert.equal(await repo.leerStockProducto('3', TRANSACCION), 4);
+  const opciones = inventario.llamadas[0].argumentos[0];
+  assert.deepEqual([opciones.lock, opciones.transaction, opciones.where, opciones.attributes], [undefined, TRANSACCION, { id_producto: '3' }, ['stock_actual']]);
+  assert.equal(await montar({ inventario: modelo({ findOne: null }) }).leerStockProducto('3', TRANSACCION), null);
+  await assert.rejects(montar({ inventario: modelo({ findOne: { stock_actual: -1 } }) }).leerStockProducto('3', TRANSACCION), { codigo: 'fila_inconsistente' });
+  await assert.rejects(repo.leerStockProducto('03', TRANSACCION), { codigo: 'entrada_invalida' });
+  await assert.rejects(repo.leerStockProducto('3', undefined), { codigo: 'transaccion_requerida' });
+});

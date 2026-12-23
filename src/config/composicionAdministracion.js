@@ -47,6 +47,7 @@ import { registrarRutasPedidoAdmin } from '../routes/pedidoAdminRoutes.js';
 import { crearConfirmacionPedidoService } from '../services/pedidoConfirmacionService.js';
 import { crearCancelacionPedidoService } from '../services/pedidoCancelacionService.js';
 import { crearGestionPedidoService } from '../services/pedidoGestionService.js';
+import { crearCancelacionUsuarioService } from '../services/pedidoCancelacionUsuarioService.js';
 // TSK-091 (E2, E3, E6, E7): manejadores, rutas y servicio de consulta de pedidos.
 import { crearPedidoConsultaController } from '../controllers/pedidoConsultaController.js';
 // Rutas GET de consulta de pedidos.
@@ -326,7 +327,8 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       leerDireccion: pedidos.leerDireccion ?? cotizaciones?.leerDireccion
     });
     // Registra la ruta con el controlador y la sesion de Usuario ya compuesta.
-    registrarRutasPedido({ app, express, controlador: crearPedidoController({ sesion: sesionUsuario, pedidos: pedidoService }) });
+    const cancelacionUsuario = pedidos.cancelacionUsuario === true ? crearCancelacionUsuarioService({ repositorio: pedidos.repositorio, enTransaccion, ahoraSegundos: pedidos.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)), maximoIntentos: pedidos.maximoIntentos, esperar: pedidos.esperar }) : undefined;
+    registrarRutasPedido({ app, express, controlador: crearPedidoController({ sesion: sesionUsuario, pedidos: pedidoService, cancelacion: cancelacionUsuario }) });
   }
   // TSK-088 (E8): registra POST /api/admin/pedidos/:id/confirmacion solo si se entrego la composicion de confirmacion.
   // Sin CORS a proposito: como las demas rutas /api/admin/*, AdminWeb la llama con ruta relativa y el proxy de desarrollo (proxy.conf.json: /api/admin → 127.0.0.1:3001) la hace mismo origen.

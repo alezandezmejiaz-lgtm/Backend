@@ -391,6 +391,18 @@ export function crearPedidoRepository({ pedidoModel, pedidoDetalleModel, pagoMod
     }, 'lectura_fallida');
   }
 
+  async function leerStockProducto(idProducto, transaction) {
+    exigirModelo(inventarioModel, 'findOne');
+    if (!esIdentificadorValido(idProducto)) throw new ErrorPedidoRepository('entrada_invalida');
+    exigirTransaccion(transaction);
+    return ejecutar(async () => {
+      const fila = await inventarioModel.findOne({ attributes: ['stock_actual'], where: { id_producto: idProducto }, transaction, raw: true, logging: false });
+      if (fila === null) return null;
+      if (!Number.isSafeInteger(Number(fila.stock_actual)) || Number(fila.stock_actual) < 0) throw new ErrorPedidoRepository('fila_inconsistente');
+      return Number(fila.stock_actual);
+    }, 'lectura_fallida');
+  }
+
   // Descuenta unidades con UPDATE condicionado (stock_actual >= cantidad) y devuelve el número de filas afectadas.
   async function descontarStock(idProducto, cantidad, fecha, transaction) {
     // Exige el modelo opcional de inventarios y las dos piezas de Sequelize inyectadas.
@@ -442,5 +454,5 @@ export function crearPedidoRepository({ pedidoModel, pedidoDetalleModel, pagoMod
   }
 
   // Expone únicamente estas operaciones en un objeto congelado.
-  return Object.freeze({ buscarPorCodigo, leerTelefonoUsuario, leerConfiguracionNegocio, listarAdministradoresActivos, bloquearProductoActivo, crearPedido, crearDetalles, crearPago, crearHistorial, crearAuditoria, crearNotificaciones, bloquearPedido, leerPagoPedido, leerDetallesPedido, leerProductoActivo, bloquearInventario, descontarStock, actualizarEstadoPedido, crearMovimientos });
+  return Object.freeze({ buscarPorCodigo, leerTelefonoUsuario, leerConfiguracionNegocio, listarAdministradoresActivos, bloquearProductoActivo, crearPedido, crearDetalles, crearPago, crearHistorial, crearAuditoria, crearNotificaciones, bloquearPedido, leerPagoPedido, leerDetallesPedido, leerProductoActivo, bloquearInventario, leerStockProducto, descontarStock, actualizarEstadoPedido, crearMovimientos });
 }

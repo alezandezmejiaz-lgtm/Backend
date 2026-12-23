@@ -289,6 +289,13 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     if (!estaVigente(carga, T0)) throw mutable(409, 'cotizacion_caducada', { vigente_hasta: aIso(carga.exp), hora_servidor: aIso(T0) });
     // Re-comprueba el horario con T0.
     if (!estaAbierto(previas.negocio.horario, T0)) throw mutable(409, 'fuera_de_horario');
+    if (typeof repositorio.leerStockProducto === 'function') {
+      for (const id of ids) {
+        const stock = await repositorio.leerStockProducto(id, t);
+        if (stock === null) throw mutable(409, 'producto_no_disponible');
+        if (stock < carga.lineas.find((linea) => linea.id_producto === id).cantidad) throw mutable(409, 'stock_insuficiente');
+      }
+    }
     // Fecha del registro, igual a T0.
     const fecha = new Date(T0 * 1000);
     // Inserta el pedido; la clave duplicada de codigo la resuelve el servicio.
