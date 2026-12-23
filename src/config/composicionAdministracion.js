@@ -45,6 +45,7 @@ import { crearPedidoAdminController } from '../controllers/pedidoAdminController
 import { registrarRutasPedidoAdmin } from '../routes/pedidoAdminRoutes.js';
 // Servicio que confirma el pedido y descuenta el stock una sola vez.
 import { crearConfirmacionPedidoService } from '../services/pedidoConfirmacionService.js';
+import { crearCancelacionPedidoService } from '../services/pedidoCancelacionService.js';
 // TSK-091 (E2, E3, E6, E7): manejadores, rutas y servicio de consulta de pedidos.
 import { crearPedidoConsultaController } from '../controllers/pedidoConsultaController.js';
 // Rutas GET de consulta de pedidos.
@@ -331,7 +332,8 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       esperar: pedidosAdmin.esperar
     });
     // Registra la ruta con el controlador y la sesion administrativa ya compuesta.
-    registrarRutasPedidoAdmin({ app, express, controlador: crearPedidoAdminController({ sesion, confirmacion }) });
+    const cancelacion = repositorios.inventario === undefined ? undefined : crearCancelacionPedidoService({ repositorio: pedidosAdmin.repositorio, repositorioInventario: repositorios.inventario, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, ahoraSegundos: pedidosAdmin.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)), notificarPush: pedidosAdmin.notificarPush, maximoIntentos: pedidosAdmin.maximoIntentos, esperar: pedidosAdmin.esperar });
+    registrarRutasPedidoAdmin({ app, express, controlador: crearPedidoAdminController({ sesion, confirmacion, cancelacion }) });
   }
   // TSK-091: registra las consultas E2, E3, E6 y E7 solo si se entrego la composicion de consulta.
   if (pedidosConsulta !== undefined) {
