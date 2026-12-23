@@ -41,6 +41,7 @@ import { crearDireccionRepository } from '../src/repositories/direccionRepositor
 import { crearDireccionUsuarioRepository } from '../src/repositories/direccionUsuarioRepository.js';
 import { crearConfiguracionRepository } from '../src/repositories/configuracionRepository.js';
 import { crearClientesRepository } from '../src/repositories/clientesRepository.js';
+import { crearReportesRepository } from '../src/repositories/reportesRepository.js';
 import { crearPedidoGestionRepository } from '../src/repositories/pedidoGestionRepository.js';
 import { definirDireccionModel } from '../src/models/direccionModel.js';
 import { crearPerfilUsuarioRepository } from '../src/repositories/perfilUsuarioRepository.js';
@@ -389,7 +390,8 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     perfilUsuario: crearPerfilUsuarioRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel }),
     direcciones: crearDireccionUsuarioRepository({ direccionModel: definirDireccionModel(sequelize, DataTypes) }),
     configuracion: crearConfiguracionRepository({ configuracionModel: modelosPedido.configuracionNegocioModel }),
-    clientes: crearClientesRepository({ sequelize })
+    clientes: crearClientesRepository({ sequelize }),
+    reportes: crearReportesRepository({ sequelize })
   };
   // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
   const configuracionCotizacion = leerConfiguracionCotizacion(entorno);

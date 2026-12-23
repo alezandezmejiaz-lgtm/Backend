@@ -67,6 +67,7 @@ import { leerCoberturaDeEntorno } from '../services/coberturaService.js';
 import { crearDireccionesService } from '../services/direccionesService.js';
 import { crearConfiguracionService } from '../services/configuracionService.js';
 import { crearClientesService } from '../services/clientesService.js';
+import { crearReportesService } from '../services/reportesService.js';
 import { crearCoberturaValidacionService } from '../services/coberturaValidacionService.js';
 import { crearCoberturaController } from '../controllers/coberturaController.js';
 import { registrarRutasCobertura } from '../routes/coberturaRoutes.js';
@@ -161,6 +162,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const servicioDirecciones = repositorios.direcciones === undefined ? undefined : crearDireccionesService({ repositorio: repositorios.direcciones, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   const servicioConfiguracion = repositorios.configuracion === undefined ? undefined : crearConfiguracionService({ repositorio: repositorios.configuracion, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   const servicioClientes = repositorios.clientes === undefined ? undefined : crearClientesService({ repositorio: repositorios.clientes, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
+  const servicioReportes = repositorios.reportes === undefined ? undefined : crearReportesService({ repositorio: repositorios.reportes, autorizarPermisos: sesion.autorizarPermisos });
   const servicioInventario = repositorios.inventario === undefined ? undefined : crearInventarioService({ repositorio: repositorios.inventario, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   // TSK-118: servicio de recuperacion asistida; solo existe con los repositorios inyectados, y sin el no cambia el comportamiento actual.
   const servicioRestablecimiento = repositorios.restablecimiento === undefined ? undefined : (() => {
@@ -277,7 +279,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     return res.sendFile(join(almacen.carpeta, req.params.nombre), { cacheControl: false, headers: { 'Cache-Control': 'public, max-age=86400' } }, (error) => { if (error && !res.headersSent) res.status(404).end(); });
   });
   // Rutas del panel.
-  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin, inventario: servicioInventario, configuracion: servicioConfiguracion, clientes: servicioClientes }) });
+  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin, inventario: servicioInventario, configuracion: servicioConfiguracion, clientes: servicioClientes, reportes: servicioReportes }) });
   // Rutas de registro y sesion de Usuario; TSK-118: incluye el canje publico del codigo si hay servicio de restablecimiento.
   registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento, perfilUsuario: servicioPerfilUsuario, direcciones: servicioDirecciones }) });
   if (coberturaValidacion !== undefined) registrarRutasCobertura({ app, express, controlador: crearCoberturaController({ validacion: crearCoberturaValidacionService({ cobertura }) }) });

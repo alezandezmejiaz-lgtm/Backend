@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import express from 'express';
+
+import { componerServidorLocal } from '../src/config/composicionAdministracion.js';
+import { ErrorReportesRepository, crearReportesRepository } from '../src/repositories/reportesRepository.js';
+import { ErrorAdministracion } from '../src/services/administracionService.js';
+import { PERMISOS_CARGA } from '../src/services/autorizacionCargaService.js';
+import { MAXIMO_DIAS_PERIODO, PERMISOS_REPORTES, ZONA_REPORTES, crearReportesService } from '../src/services/reportesService.js';
+import { generarHash } from '../src/utils/hashContrasena.js';
+import { crearRepositorioReportes, datosReportes } from './dobles/reportesDobles.js';
+import { abrirServidorLocal } from './dobles/servidorLocal.js';
+import { ENTORNO_REVOCACION, leerHashDoble, sinCierresDoble } from './dobles/revocacionDobles.js';
+
+const CLAVE = 'clave-ficticia-de-prueba';
+const BASE = '/api/admin/reportes';
+const ENERO = 'desde=2027-01-01&hasta=2027-02-01';
+const RUTAS = [['dashboard', PERMISOS_REPORTES.dashboard], ['pedidos-por-estado', PERMISOS_REPORTES.reportes], ['inventario', PERMISOS_REPORTES.reportes], ['movimientos', PERMISOS_REPORTES.reportes]];
+const TODOS = [...PERMISOS_CARGA, PERMISOS_REPORTES.dashboard, PERMISOS_REPORTES.reportes];
+
+async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, datos = datosReportes() } = {}) {
+  const password_hash = await generarHash(CLAVE);
+  const cuentas = [
+    { id_usuario: '1', rol: 'Administrador', estado: 'activo', correo: 'admin@example.test', password_hash },
+    { id_usuario: '2', rol: 'Usuario', estado: 'activo', correo: 'usuario@example.test', password_hash }
+  ];
+  const asignados = { lista: permisos, falla: false };
+  const doble = crearRepositorioReportes({ ...datos, fallos });
+  const repositorios = {
+    registro: { crearUsuario: async () => ({ id_usuario: '9' }) },
+    cuentas: { buscarCuentaPorCorreo: async (correo) => cuentas.find((c) => c.correo === correo) ?? null },
+    identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null, buscarHashPorId: leerHashDoble(cuentas) },
+    permisos: { codigosDeRol: async () => { if (asignados.falla) throw new Error('SELECT secreto-interno'); return asignados.lista; } },
+    altas: { crearAuditoria: async () => {}, existeSesionCerrada: sinCierresDoble },
+    listados: {},
+    ...(conServicio ? { reportes: doble.repositorio } : {})
+  };
+  const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' }, entorno: ENTORNO_REVOCACION });
+  const servidor = await abrirServidorLocal(app, t);
+  const pedir = async (method, ruta, { token, crudo } = {}) => {
+    const r = await fetch(`http://127.0.0.1:${servidor.address().port}${ruta}`, { method, headers: token ? { Authorization: `Bearer ${token}` } : {}, body: crudo });
+    const texto = await r.text();
+    return { estado: r.status, cuerpo: texto ? JSON.parse(texto) : null, cabeceras: r.headers };
+  };
+  const sesion = async (ruta, correo) => (await pedir('POST', ruta, { crudo: JSON.stringify({ correo, contrasena: CLAVE }) }).catch(() => null)) ?? null;
+  const iniciar = async (ruta, correo) => {
+    const r = await fetch(`http://127.0.0.1:${servidor.address().port}${ruta}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ correo, contrasena: CLAVE }) });
+    return (await r.json()).token;
+  };
+  return { pedir, doble, asignados, cuentas, sesionAdmin: () => iniciar('/api/admin/sesion', 'admin@example.test'), sesionUsuario: () => iniciar('/api/usuarios/sesion', 'usuario@example.test'), sesion };
+}
+
+const resumen = ({ estado, cuerpo }) => [estado, cuerpo];
+const error = (estado, codigo) => [estado, { error: codigo }];
+const consultas = (doble) => doble.llamadas.length;
+
+test('sin repositorios.reportes las cuatro rutas no existen', async (t) => {
+  const { pedir, sesionAdmin } = await montar(t, { conServicio: false });
+  const token = await sesionAdmin();
+  for (const [ruta] of RUTAS) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}`, { token })), error(404, 'no_encontrado'), ruta);
+});
+
+test('solo GET: las operaciones que dependen de decisiones pendientes y los demás métodos no existen', async (t) => {
+  const { pedir, sesionAdmin } = await montar(t);
+  const token = await sesionAdmin();
+  for (const ruta of ['ventas', 'productos-mas-vendidos', 'ventas/detalle', 'ventas/exportacion', 'inventario/exportacion', 'menor-movimiento']) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}`, { token })), error(404, 'no_encontrado'), ruta);
+  for (const metodo of ['POST', 'PUT', 'PATCH', 'DELETE']) for (const [ruta] of RUTAS) assert.equal((await pedir(metodo, `${BASE}/${ruta}`, { token })).estado, 404, `${metodo} ${ruta}`);
+});
+
+test('401 sesion_no_valida sin credencial, con token inválido, de Usuario o de cuenta inactiva, sin consultar datos', async (t) => {
+  const { pedir, sesionAdmin, sesionUsuario, cuentas, doble } = await montar(t);
+  const admin = await sesionAdmin();
+  const usuario = await sesionUsuario();
+  for (const [ruta] of RUTAS) for (const token of [undefined, 'a'.repeat(40), usuario]) {
+    const r = await pedir('GET', `${BASE}/${ruta}`, { token });
+    assert.deepEqual([r.estado, r.cuerpo, r.cabeceras.get('cache-control')], [401, { error: 'sesion_no_valida' }, 'no-store'], ruta);
+  }
+  cuentas[0].estado = 'inactivo';
+  for (const [ruta] of RUTAS) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}`, { token: admin })), error(401, 'sesion_no_valida'), ruta);
+  assert.equal(consultas(doble), 0);
+});
+
+test('403 sin_permiso: dashboard exige dashboard.consultar y el resto reportes.consultar; los parámetros inválidos se rechazan con 400 antes del permiso y nada se consulta', async (t) => {
+  for (const [ruta, permiso] of RUTAS) {
+    const { pedir, sesionAdmin, doble } = await montar(t, { permisos: TODOS.filter((p) => p !== permiso) });
+    const token = await sesionAdmin();
+    assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}`, { token })), error(403, 'sin_permiso'), ruta);
+    assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}?otro=1`, { token })), error(400, 'entrada_invalida'), ruta);
+    assert.equal(consultas(doble), 0);
+  }
+  const soloDashboard = await montar(t, { permisos: [...PERMISOS_CARGA, PERMISOS_REPORTES.dashboard] });
+  const token = await soloDashboard.sesionAdmin();
+  assert.equal((await soloDashboard.pedir('GET', `${BASE}/dashboard?${ENERO}`, { token })).estado, 200);
+  for (const ruta of ['pedidos-por-estado', 'inventario', 'movimientos']) assert.deepEqual(resumen(await soloDashboard.pedir('GET', `${BASE}/${ruta}`, { token })), error(403, 'sin_permiso'), ruta);
+  const soloReportes = await montar(t, { permisos: [...PERMISOS_CARGA, PERMISOS_REPORTES.reportes] });
+  assert.equal((await soloReportes.pedir('GET', `${BASE}/dashboard`, { token: await soloReportes.sesionAdmin() })).estado, 403);
+});
+
+test('dashboard parcial: productos, pedidos recibidos y operativos, pendientes, existencias bajas y pedidos recientes con datos mínimos; sin ventas ni ingresos', async (t) => {
+  const { pedir, sesionAdmin } = await montar(t);
+  const r = await pedir('GET', `${BASE}/dashboard?${ENERO}`, { token: await sesionAdmin() });
+  assert.deepEqual([r.estado, r.cabeceras.get('cache-control'), r.cabeceras.get('x-content-type-options')], [200, 'no-store', 'nosniff']);
+  const c = r.cuerpo;
+  assert.deepEqual([c.productos_registrados, c.pedidos_recibidos, c.pedidos_operativos, c.pedidos_pendientes, c.existencias_bajas, c.periodo, c.zona], [5, 10, 8, 4, { agotados: 1, bajo_minimo: 2 }, { desde: '2027-01-01', hasta: '2027-02-01' }, ZONA_REPORTES]);
+  assert.equal(Number.isNaN(Date.parse(c.actualizado_en)), false);
+  assert.deepEqual(c.pedidos_recientes.map((p) => p.id_pedido), ['8', '7', '12', '11', '10', '9', '4', '3', '2', '1']);
+  assert.deepEqual(Object.keys(c.pedidos_recientes[0]).sort(), ['codigo', 'estado', 'fecha_pedido', 'id_pedido', 'total']);
+  assert.deepEqual(Object.keys(c).sort(), ['actualizado_en', 'existencias_bajas', 'pedidos_operativos', 'pedidos_pendientes', 'pedidos_recibidos', 'pedidos_recientes', 'periodo', 'productos_registrados', 'zona']);
+  assert.equal(c.pedidos_recientes[0].total, '10.00');
+});
+
+test('pedidos por estado: seis estados con cancelado aparte, período [desde, hasta) en hora de Ecuador y período sin datos con ceros', async (t) => {
+  const { pedir, sesionAdmin } = await montar(t);
+  const token = await sesionAdmin();
+  const r = await pedir('GET', `${BASE}/pedidos-por-estado?${ENERO}`, { token });
+  assert.deepEqual(r.cuerpo.datos, [{ estado: 'pendiente', cantidad: 3 }, { estado: 'confirmado', cantidad: 1 }, { estado: 'en_preparacion', cantidad: 1 }, { estado: 'preparado', cantidad: 1 }, { estado: 'entregado', cantidad: 2 }, { estado: 'cancelado', cantidad: 2 }]);
+  assert.deepEqual([r.cuerpo.total, r.cuerpo.datos.reduce((s, d) => s + d.cantidad, 0), r.cuerpo.periodo, r.cuerpo.zona], [10, 10, { desde: '2027-01-01', hasta: '2027-02-01' }, 'America/Guayaquil']);
+  const dia = await pedir('GET', `${BASE}/pedidos-por-estado?desde=2027-01-01&hasta=2027-01-02`, { token });
+  assert.deepEqual([dia.cuerpo.total, dia.cuerpo.datos.find((d) => d.estado === 'preparado').cantidad, dia.cuerpo.datos.find((d) => d.estado === 'pendiente').cantidad], [1, 1, 0]);
+  const previo = await pedir('GET', `${BASE}/pedidos-por-estado?desde=2026-12-31&hasta=2027-01-01`, { token });
+  assert.deepEqual([previo.cuerpo.total, previo.cuerpo.datos.find((d) => d.estado === 'pendiente').cantidad], [1, 1]);
+  const vacio = await pedir('GET', `${BASE}/pedidos-por-estado?desde=2026-02-01&hasta=2026-02-02`, { token });
+  assert.deepEqual([vacio.estado, vacio.cuerpo.total, vacio.cuerpo.datos.map((d) => d.cantidad)], [200, 0, [0, 0, 0, 0, 0, 0]]);
+});
+
+test('inventario: instantánea con clasificación agotado, bajo_minimo y disponible, filtros por estado y producto y paginación estable', async (t) => {
+  const { pedir, sesionAdmin } = await montar(t);
+  const token = await sesionAdmin();
+  const r = await pedir('GET', `${BASE}/inventario`, { token });
+  assert.deepEqual(r.cuerpo.datos.map((d) => [d.id_producto, d.nombre, d.activo, d.stock_actual, d.stock_minimo, d.estado]), [['1', 'Vino ficticio', true, 0, 0, 'agotado'], ['2', 'Ron ficticio', true, 3, 3, 'bajo_minimo'], ['3', 'Licor inactivo', false, 1, 5, 'bajo_minimo'], ['4', 'Cerveza ficticia', true, 4, 3, 'disponible'], ['5', 'Agua ficticia', true, 50, 10, 'disponible']]);
+  assert.deepEqual([r.cuerpo.paginacion, r.cuerpo.zona, Object.keys(r.cuerpo).sort()], [{ pagina: 1, limite: 20, total: 5 }, 'America/Guayaquil', ['actualizado_en', 'datos', 'paginacion', 'zona']]);
+  assert.deepEqual((await pedir('GET', `${BASE}/inventario?estado=bajo_minimo`, { token })).cuerpo.datos.map((d) => d.id_producto), ['2', '3']);
+  assert.deepEqual((await pedir('GET', `${BASE}/inventario?estado=agotado&producto=1`, { token })).cuerpo.datos.map((d) => d.id_producto), ['1']);
+  const sinFilas = (await pedir('GET', `${BASE}/inventario?estado=agotado&producto=5`, { token })).cuerpo;
+  assert.deepEqual([sinFilas.datos, sinFilas.paginacion, sinFilas.zona], [[], { pagina: 1, limite: 20, total: 0 }, 'America/Guayaquil']);
+  const p1 = await pedir('GET', `${BASE}/inventario?limite=2&pagina=1`, { token });
+  const p3 = await pedir('GET', `${BASE}/inventario?limite=2&pagina=3`, { token });
+  assert.deepEqual([p1.cuerpo.datos.map((d) => d.id_producto), p3.cuerpo.datos.map((d) => d.id_producto), p3.cuerpo.paginacion], [['1', '2'], ['5'], { pagina: 3, limite: 2, total: 5 }]);
+  assert.deepEqual((await pedir('GET', `${BASE}/inventario?pagina=9`, { token })).cuerpo.datos, []);
+});
+
+test('movimientos: período, producto, tipo y paginación con orden fecha e id descendentes, con signo y sin motivo ni usuario', async (t) => {
+  const { pedir, sesionAdmin } = await montar(t);
+  const token = await sesionAdmin();
+  const r = await pedir('GET', `${BASE}/movimientos?${ENERO}`, { token });
+  assert.deepEqual(r.cuerpo.datos.map((m) => m.id_movimiento), ['5', '4', '3', '2', '1']);
+  assert.deepEqual(r.cuerpo.datos.map((m) => m.cantidad_cambio), [2, 3, -1, -2, 10]);
+  assert.deepEqual(Object.keys(r.cuerpo.datos[0]).sort(), ['cantidad_cambio', 'fecha', 'id_movimiento', 'id_producto', 'nombre', 'referencia_id', 'referencia_tipo', 'tipo']);
+  assert.deepEqual([r.cuerpo.datos[1].nombre, r.cuerpo.datos[3].referencia_tipo, r.cuerpo.datos[3].referencia_id, r.cuerpo.datos[0].referencia_tipo, r.cuerpo.paginacion, r.cuerpo.periodo], ['Ron ficticio', 'pedido', '4', 'pedido', { pagina: 1, limite: 20, total: 5 }, { desde: '2027-01-01', hasta: '2027-02-01' }]);
+  assert.deepEqual((await pedir('GET', `${BASE}/movimientos?${ENERO}&producto=1`, { token })).cuerpo.datos.map((m) => m.id_movimiento), ['5', '2', '1']);
+  assert.deepEqual((await pedir('GET', `${BASE}/movimientos?${ENERO}&tipo=venta`, { token })).cuerpo.datos.map((m) => m.id_movimiento), ['2']);
+  assert.deepEqual((await pedir('GET', `${BASE}/movimientos?${ENERO}&producto=2&tipo=ajuste`, { token })).cuerpo.datos.map((m) => m.id_movimiento), ['4']);
+  const p2 = await pedir('GET', `${BASE}/movimientos?${ENERO}&limite=2&pagina=2`, { token });
+  assert.deepEqual([p2.cuerpo.datos.map((m) => m.id_movimiento), p2.cuerpo.paginacion], [['3', '2'], { pagina: 2, limite: 2, total: 5 }]);
+  const vacio = await pedir('GET', `${BASE}/movimientos?desde=2026-02-01&hasta=2026-02-02`, { token });
+  assert.deepEqual([vacio.estado, vacio.cuerpo.datos, vacio.cuerpo.paginacion.total], [200, [], 0]);
+  const limites = await pedir('GET', `${BASE}/movimientos?desde=2027-01-01&hasta=2027-01-02`, { token });
+  assert.deepEqual(limites.cuerpo.datos, []);
+  assert.deepEqual((await pedir('GET', `${BASE}/movimientos?desde=2026-12-31&hasta=2027-01-01`, { token })).cuerpo.datos.map((m) => m.id_movimiento), ['6']);
+});
+
+test('parámetros inválidos responden 400 entrada_invalida sin eco y sin consultar: fechas, períodos, filtros, paginación, repetidos, extra e intentos de inyección', async (t) => {
+  const { pedir, sesionAdmin, doble } = await montar(t);
+  const token = await sesionAdmin();
+  const periodo = ['desde=2027-02-30&hasta=2027-03-01', 'desde=2027-01-01&hasta=2027-01-01', 'desde=2027-02-01&hasta=2027-01-01', 'desde=2027-01-01&hasta=2028-01-03', 'desde=2027-01-01', 'hasta=2027-02-01', 'desde=&hasta=2027-02-01', 'desde=2027-1-1&hasta=2027-02-01', 'desde=2027-01-01T00:00:00Z&hasta=2027-02-01', 'desde=1999-12-31&hasta=2000-01-02', 'desde=2027-01-01&desde=2027-01-02&hasta=2027-02-01', 'desde[a]=1&hasta=2027-02-01', 'desde=2027-01-01&hasta=2027-02-01&agrupar=dia', 'desde=2027-01-01&hasta=2027-02-01&top=5'];
+  for (const consulta of periodo) for (const ruta of ['dashboard', 'pedidos-por-estado', 'movimientos']) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}?${consulta}`, { token })), error(400, 'entrada_invalida'), `${ruta} ${consulta}`);
+  const otros = [['inventario', 'estado=otro'], ['inventario', 'estado=agotado&estado=disponible'], ['inventario', 'producto=abc'], ['inventario', 'producto=01'], ['inventario', "producto=1%20OR%201%3D1"], ['inventario', "estado=x'%3B%20DROP%20TABLE%20inventarios"], ['inventario', 'pagina=0'], ['inventario', 'pagina=100001'], ['inventario', 'limite=0'], ['inventario', 'limite=101'], ['inventario', 'limite=1.5'], ['inventario', `${ENERO}`], ['movimientos', `${ENERO}&tipo=anulado`], ['movimientos', `${ENERO}&producto=-1`], ['movimientos', `${ENERO}&tipo=venta&tipo=salida`], ['movimientos', `${ENERO}&pagina=x`], ['movimientos', `${ENERO}&estado=entrada`], ['pedidos-por-estado', `${ENERO}&estado=pendiente`], ['dashboard', `${ENERO}&pagina=1`]];
+  for (const [ruta, consulta] of otros) {
+    const r = await pedir('GET', `${BASE}/${ruta}?${consulta}`, { token });
+    assert.deepEqual(resumen(r), error(400, 'entrada_invalida'), `${ruta} ${consulta}`);
+    assert.equal(JSON.stringify(r.cuerpo).includes('DROP'), false);
+  }
+  assert.equal(consultas(doble), 0);
+  assert.equal((await pedir('GET', `${BASE}/movimientos?desde=2027-01-01&hasta=2028-01-02`, { token })).estado, 200);
+  assert.equal(MAXIMO_DIAS_PERIODO, 366);
+});
+
+test('datos mínimos: ninguna respuesta incluye contacto, identificador de usuario, observaciones, motivos ni datos internos', async (t) => {
+  const { pedir, sesionAdmin } = await montar(t);
+  const token = await sesionAdmin();
+  for (const [ruta] of RUTAS) {
+    const texto = JSON.stringify((await pedir('GET', `${BASE}/${ruta}?${ruta === 'inventario' ? '' : ENERO}`, { token })).cuerpo);
+    for (const prohibido of ['id_usuario', 'correo', 'telefono', 'direccion', 'observaciones', 'dato interno', 'motivo', 'password']) assert.equal(texto.includes(prohibido), false, `${ruta} ${prohibido}`);
+  }
+});
+
+test('un fallo de lectura o de permisos responde 503 no_disponible sin detalles internos', async (t) => {
+  for (const [ruta, operacion] of [['dashboard', 'contarProductos'], ['dashboard', 'listarPedidosRecientes'], ['pedidos-por-estado', 'contarPedidosPorEstado'], ['inventario', 'listarInventario'], ['movimientos', 'listarMovimientos']]) {
+    const { pedir, sesionAdmin } = await montar(t, { fallos: { [operacion]: true } });
+    const r = await pedir('GET', `${BASE}/${ruta}?${ruta === 'inventario' ? '' : ENERO}`, { token: await sesionAdmin() });
+    assert.deepEqual([...resumen(r), JSON.stringify(r.cuerpo).includes('secreto')], [503, { error: 'no_disponible' }, false], `${ruta} ${operacion}`);
+  }
+  const permisos = await montar(t);
+  const token = await permisos.sesionAdmin();
+  permisos.asignados.falla = true;
+  assert.deepEqual(resumen(await permisos.pedir('GET', `${BASE}/inventario`, { token })), error(503, 'no_disponible'));
+  assert.equal(consultas(permisos.doble), 0);
+});
+
+test('servicio: período por defecto igual al mes en curso en hora de Ecuador, reloj defectuoso y dependencias incompletas', async () => {
+  const datos = datosReportes();
+  const { repositorio, llamadas } = crearRepositorioReportes(datos);
+  const servicio = (ahora) => crearReportesService({ repositorio, autorizarPermisos: async () => [], ahora });
+  const periodoDe = async (iso) => (await servicio(() => new Date(iso)).pedidosPorEstado({ id_usuario: '1', rol: 'Administrador' }, undefined)).periodo;
+  assert.deepEqual(await periodoDe('2027-01-15T12:00:00.000Z'), { desde: '2027-01-01', hasta: '2027-02-01' });
+  assert.deepEqual(await periodoDe('2027-01-01T04:59:59.000Z'), { desde: '2026-12-01', hasta: '2027-01-01' });
+  assert.deepEqual(await periodoDe('2027-01-01T05:00:00.000Z'), { desde: '2027-01-01', hasta: '2027-02-01' });
+  assert.deepEqual(await periodoDe('2026-12-20T10:00:00.000Z'), { desde: '2026-12-01', hasta: '2027-01-01' });
+  assert.deepEqual(await periodoDe('2028-02-29T23:00:00.000Z'), { desde: '2028-02-01', hasta: '2028-03-01' });
+  assert.equal(llamadas[0].argumentos[0].inicio.toISOString(), '2027-01-01T05:00:00.000Z');
+  assert.equal(llamadas[0].argumentos[0].fin.toISOString(), '2027-02-01T05:00:00.000Z');
+  const actor = { id_usuario: '1', rol: 'Administrador' };
+  for (const ahora of [() => 'hoy', () => new Date('x'), () => { throw new Error('reloj'); }]) await assert.rejects(servicio(ahora).dashboard(actor, undefined), (e) => e instanceof ErrorAdministracion && e.estado === 503 && e.codigo === 'no_disponible');
+  assert.throws(() => crearReportesService({}), TypeError);
+  assert.throws(() => crearReportesService({ repositorio, autorizarPermisos: async () => [], ahora: 5 }), TypeError);
+  assert.throws(() => crearReportesService({ repositorio: { ...repositorio, listarMovimientos: undefined }, autorizarPermisos: async () => [] }), TypeError);
+});
+
+test('repositorio: consultas con bind, columnas sin datos personales, orden y límites fijos y errores sin SQL', async () => {
+  const consultas = [];
+  const sequelize = { query: async (sql, opciones) => { consultas.push([sql, opciones]); return sql.startsWith('SELECT COUNT(*) AS total') ? [{ total: 0 }] : []; } };
+  const repositorio = crearReportesRepository({ sequelize });
+  const inicio = new Date('2027-01-01T05:00:00.000Z');
+  const fin = new Date('2027-02-01T05:00:00.000Z');
+  await repositorio.listarMovimientos({ inicio, fin, producto: '3', tipo: 'venta', pagina: 2, limite: 10 });
+  const [sql, opciones] = consultas[0];
+  assert.deepEqual([opciones.bind, opciones.type, sql.includes('LIMIT 10 OFFSET 10'), sql.includes('ORDER BY m.fecha DESC, m.id_movimiento DESC'), sql.includes('motivo'), sql.includes('id_usuario'), sql.includes("'venta'")], [{ inicio, fin, producto: '3', tipo: 'venta' }, 'SELECT', true, true, false, false, false]);
+  await repositorio.listarInventario({ estado: 'bajo_minimo', pagina: 1, limite: 5 });
+  assert.deepEqual([consultas[2][0].includes('i.stock_actual > 0 AND i.stock_actual <= i.stock_minimo'), consultas[2][0].includes('ORDER BY i.id_producto ASC'), consultas[2][0].includes('correo')], [true, true, false]);
+  await repositorio.contarPedidosPorEstado({ inicio, fin });
+  assert.deepEqual([consultas.at(-1)[0].includes('p.fecha_pedido >= $inicio AND p.fecha_pedido < $fin'), consultas.at(-1)[0].includes('id_usuario')], [true, false]);
+  await repositorio.listarPedidosRecientes({ limite: 10 });
+  assert.equal(consultas.at(-1)[0].includes('id_usuario'), false);
+  for (const parametros of [{ inicio, fin: 'x', pagina: 1, limite: 5 }, { inicio, fin, tipo: 'anulado', pagina: 1, limite: 5 }, { inicio, fin, producto: '03', pagina: 1, limite: 5 }, { inicio, fin, pagina: 0, limite: 5 }, { inicio, fin, pagina: 1, limite: 101 }]) await assert.rejects(repositorio.listarMovimientos(parametros), { codigo: 'entrada_invalida' });
+  await assert.rejects(repositorio.listarInventario({ estado: 'x', pagina: 1, limite: 5 }), { codigo: 'entrada_invalida' });
+  await assert.rejects(repositorio.listarPedidosRecientes({ limite: 0 }), { codigo: 'entrada_invalida' });
+  assert.throws(() => crearReportesRepository({}), TypeError);
+  const falla = crearReportesRepository({ sequelize: { query: async () => { throw new Error('SELECT secreto FROM pedidos'); } } });
+  await assert.rejects(falla.contarProductos(), (e) => e instanceof ErrorReportesRepository && e.codigo === 'consulta_fallida' && !e.message.includes('secreto'));
+  const inconsistente = crearReportesRepository({ sequelize: { query: async () => [{ estado: 'raro', cantidad: 1 }] } });
+  await assert.rejects(inconsistente.contarPedidosPorEstado({ inicio, fin }), { codigo: 'consulta_fallida' });
+  const completo = crearReportesRepository({ sequelize: { query: async (sql) => (sql.includes('GROUP BY') ? [{ estado: 'entregado', cantidad: '3' }] : sql.includes('inventarios i') && sql.includes('SUM') ? [{ agotados: '2', bajo_minimo: '1' }] : [{ id_pedido: 9, codigo: 'C', estado: 'entregado', fecha_pedido: new Date('2027-01-02T00:00:00Z'), total: '7.5' }]) } });
+  assert.deepEqual((await completo.contarPedidosPorEstado({ inicio, fin })).entregado, 3);
+  assert.deepEqual(await completo.contarExistenciasBajas(), { agotados: 2, bajo_minimo: 1 });
+});

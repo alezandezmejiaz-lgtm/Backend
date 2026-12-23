@@ -36,6 +36,12 @@ export function registrarRutasAdministracion({ app, express, controlador }) {
     app.post('/api/admin/inventario/:id_producto/ajustes', controlador.autenticarAdmin, corto, controlador.registrarAjusteInventario);
     app.put('/api/admin/inventario/:id_producto/minimo', controlador.autenticarAdmin, corto, controlador.definirMinimoInventario);
   }
+  if (typeof controlador.dashboardReportes === 'function') {
+    app.get('/api/admin/reportes/dashboard', controlador.autenticarAdmin, controlador.dashboardReportes);
+    app.get('/api/admin/reportes/pedidos-por-estado', controlador.autenticarAdmin, controlador.pedidosPorEstadoReportes);
+    app.get('/api/admin/reportes/inventario', controlador.autenticarAdmin, controlador.inventarioReportes);
+    app.get('/api/admin/reportes/movimientos', controlador.autenticarAdmin, controlador.movimientosReportes);
+  }
   if (typeof controlador.listarClientes === 'function') {
     app.get('/api/admin/clientes', controlador.autenticarAdmin, controlador.listarClientes);
     app.get('/api/admin/clientes/:id', controlador.autenticarAdmin, controlador.detalleCliente);
