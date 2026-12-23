@@ -10,6 +10,12 @@ export function registrarRutasUsuario({ app, express, controlador }) {
     app.put('/api/usuarios/contrasena', controlador.autenticarUsuario, corto, controlador.cambiarContrasena);
     app.patch('/api/usuarios/perfil', controlador.autenticarUsuario, corto, controlador.actualizarPerfil);
   }
+  if (typeof controlador.listarDirecciones === 'function') {
+    app.get('/api/usuarios/direcciones', controlador.autenticarUsuario, controlador.listarDirecciones);
+    app.post('/api/usuarios/direcciones', controlador.autenticarUsuario, corto, controlador.crearDireccion);
+    app.patch('/api/usuarios/direcciones/:id', controlador.autenticarUsuario, corto, controlador.actualizarDireccion);
+    app.delete('/api/usuarios/direcciones/:id', controlador.autenticarUsuario, controlador.eliminarDireccion);
+  }
   // Inicio de sesion.
   app.post('/api/usuarios/sesion', corto, controlador.iniciarSesion);
   // Cierre de sesion.

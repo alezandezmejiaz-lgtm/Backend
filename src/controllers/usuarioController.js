@@ -12,7 +12,7 @@ const ESTADOS_RESTABLECIMIENTO = Object.freeze({ entrada_invalida: 400, contrase
 
 // Crea los manejadores de Usuario; "resolverOrigen" es opcional y por defecto usa la direccion de la conexion directa.
 // TSK-118: "restablecimiento" es opcional; sin el no se expone el canje del codigo de restablecimiento.
-export function crearUsuarioController({ registro, sesion, resolverOrigen = origenDirecto, restablecimiento, perfilUsuario }) {
+export function crearUsuarioController({ registro, sesion, resolverOrigen = origenDirecto, restablecimiento, perfilUsuario, direcciones }) {
   // Direccion del cliente usada por los limitadores (TSK-112: la resuelve la dependencia recibida).
   const origenDe = resolverOrigen;
   // Envuelve un manejador asincrono con la respuesta de error.
@@ -51,7 +51,7 @@ export function crearUsuarioController({ registro, sesion, resolverOrigen = orig
         return Object.hasOwn(ESTADOS_RESTABLECIMIENTO, resultado) ? res.status(ESTADOS_RESTABLECIMIENTO[resultado]).json({ error: resultado }) : res.status(503).json({ error: 'no_disponible' });
       })
     }),
-    ...(perfilUsuario === undefined ? {} : {
+    ...(perfilUsuario === undefined && direcciones === undefined ? {} : {
       autenticarUsuario: async (req, res, next) => {
         try {
           res.locals.usuario = await sesion.autorizar(tokenDe(req));
@@ -60,7 +60,18 @@ export function crearUsuarioController({ registro, sesion, resolverOrigen = orig
           if (!error?.estado) console.log(`Fallo interno: ${error?.name ?? 'error'}`);
           res.status(error?.estado ?? 503).json({ error: error?.estado ? error.codigo : 'no_disponible' });
         }
-      },
+      }
+    }),
+    ...(direcciones === undefined ? {} : {
+      listarDirecciones: manejar(async (req, res) => res.status(200).json(await direcciones.listar(res.locals.usuario))),
+      crearDireccion: manejar(async (req, res) => res.status(201).json(await direcciones.crear(res.locals.usuario, req.body))),
+      actualizarDireccion: manejar(async (req, res) => res.status(200).json(await direcciones.actualizar(res.locals.usuario, req.params.id, req.body))),
+      eliminarDireccion: manejar(async (req, res) => {
+        await direcciones.eliminar(res.locals.usuario, req.params.id);
+        res.status(204).end();
+      })
+    }),
+    ...(perfilUsuario === undefined ? {} : {
       cambiarContrasena: manejar(async (req, res) => res.status(200).json(await perfilUsuario.cambiarContrasena(res.locals.usuario, req.body, origenDe(req)))),
       actualizarPerfil: manejar(async (req, res) => res.status(200).json(await perfilUsuario.actualizarPerfil(res.locals.usuario, req.body)))
     }),

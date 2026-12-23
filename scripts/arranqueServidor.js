@@ -38,6 +38,8 @@ import { crearRestablecimientoRepository } from '../src/repositories/restablecim
 import { crearCuentasAdminRepository } from '../src/repositories/cuentasAdminRepository.js';
 import { crearInventarioRepository } from '../src/repositories/inventarioRepository.js';
 import { crearDireccionRepository } from '../src/repositories/direccionRepository.js';
+import { crearDireccionUsuarioRepository } from '../src/repositories/direccionUsuarioRepository.js';
+import { definirDireccionModel } from '../src/models/direccionModel.js';
 import { crearPerfilUsuarioRepository } from '../src/repositories/perfilUsuarioRepository.js';
 // Repositorios.
 import { crearCatalogoRepository } from '../src/repositories/catalogoRepository.js';
@@ -381,7 +383,8 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     restablecimiento: crearRestablecimientoRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, auditoriaModel }),
     cuentasAdmin: crearCuentasAdminRepository({ sequelize, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel }),
     inventario: crearInventarioRepository({ sequelize, inventarioModel: modelos.inventarioModel, movimientoModel }),
-    perfilUsuario: crearPerfilUsuarioRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel })
+    perfilUsuario: crearPerfilUsuarioRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel }),
+    direcciones: crearDireccionUsuarioRepository({ direccionModel: definirDireccionModel(sequelize, DataTypes) })
   };
   // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
   const configuracionCotizacion = leerConfiguracionCotizacion(entorno);
@@ -405,7 +408,8 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     // Confirmacion de pedidos (E8): igual que E1 respecto de la edad.
     pedidosAdmin: { repositorio: pedidoRepository, ...(verificarEdad ? { verificarEdad } : {}) },
     // Consultas de pedidos (E2, E3, E6 y E7).
-    pedidosConsulta: { repositorio: pedidoConsultaRepository }
+    pedidosConsulta: { repositorio: pedidoConsultaRepository },
+    coberturaValidacion: {}
   };
 }
 

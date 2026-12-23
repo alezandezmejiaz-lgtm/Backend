@@ -57,7 +57,8 @@ test('el arranque real construye con los modelos Sequelize los repositorios de e
     assert.equal(funciones(repositorios.cuentasAdmin, ['listarCuentas', 'buscarCuenta', 'bloquearAdministradoresActivos', 'leerCuentaBloqueada', 'cambiarRol', 'cambiarEstado', 'crearCuentaAdministrativa', 'listarPermisosDeRol', 'bloquearRol', 'buscarPermiso', 'existeAsignacion', 'retirarAsignacion']), true);
     assert.equal(funciones(repositorios.perfilUsuario, ['leerPerfil', 'leerCuentaBloqueada', 'actualizarPasswordHash', 'actualizarPerfil']), true);
     assert.equal(funciones(repositorios.inventario, ['listarExistencias', 'leerInventario', 'listarMovimientos', 'bloquearInventario', 'actualizarStock', 'actualizarMinimo', 'crearMovimiento', 'buscarPorClave', 'leerNetoPorPedido']), true);
-    assert.deepEqual(Object.keys(repositorios).sort(), ['altas', 'cuentas', 'cuentasAdmin', 'edad', 'identidades', 'inventario', 'listados', 'perfilUsuario', 'permisos', 'registro', 'restablecimiento']);
+    assert.equal(funciones(repositorios.direcciones, ['listar', 'bloquearUsuario', 'contar', 'leerBloqueada', 'crear', 'actualizar', 'quitarPrincipal', 'existeReferenciaPedido', 'eliminar']), true);
+    assert.deepEqual(Object.keys(repositorios).sort(), ['altas', 'cuentas', 'cuentasAdmin', 'direcciones', 'edad', 'identidades', 'inventario', 'listados', 'perfilUsuario', 'permisos', 'registro', 'restablecimiento']);
   } finally {
     await sequelize.close();
   }
@@ -81,6 +82,10 @@ test('la composición real expone las rutas de edad, restablecimiento y canje si
   for (const [metodo, ruta, cuerpo] of rutasCuentas) assert.deepEqual(await pedir(metodo, ruta, cuerpo), [401, { error: 'sesion_no_valida' }], `${metodo} ${ruta}`);
   assert.deepEqual(await pedir('PUT', '/api/usuarios/contrasena', { contrasena_actual: 'x', contrasena_nueva: 'y' }), [401, { error: 'sesion_no_valida' }]);
   assert.deepEqual(await pedir('PATCH', '/api/usuarios/perfil', { nombre_completo: 'N' }), [401, { error: 'sesion_no_valida' }]);
+  for (const [metodo, ruta, cuerpo] of [['GET', '/api/usuarios/direcciones'], ['POST', '/api/usuarios/direcciones', { direccion: 'Calle ficticia' }], ['PATCH', '/api/usuarios/direcciones/3', { direccion: 'Otra calle' }], ['DELETE', '/api/usuarios/direcciones/3']]) assert.deepEqual(await pedir(metodo, ruta, cuerpo), [401, { error: 'sesion_no_valida' }], `${metodo} ${ruta}`);
+  assert.deepEqual(await pedir('POST', '/api/cobertura/validacion', { latitud: '-0.93440000', longitud: '-80.21280000' }), [200, { dentro: true, atribucion: 'OpenStreetMap contributors' }]);
+  assert.deepEqual(await pedir('POST', '/api/cobertura/validacion', { latitud: '-0.84500000', longitud: '-80.16000000' }), [200, { dentro: false, atribucion: 'OpenStreetMap contributors' }]);
+  assert.deepEqual(await pedir('POST', '/api/cobertura/validacion', { latitud: 'x', longitud: '1' }), [400, { error: 'entrada_invalida' }]);
   assert.deepEqual(await pedir('POST', '/api/admin/cuentas/2/otra-ruta'), [404, { error: 'no_encontrado' }]);
   assert.deepEqual(await pedir('GET', '/api/usuarios/perfil'), [401, { error: 'sesion_no_valida' }]);
 });
