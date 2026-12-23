@@ -22,7 +22,7 @@ const MAXIMO_CORREO = 150;
 // Forma provisional del correo, la misma del validador de registro.
 const FORMATO_CORREO = /^[^\s@]+@[^\s@]+$/u;
 // Rol único al que se emiten códigos y cuyas cuentas pueden canjearlos.
-const ROL_USUARIO = 'Usuario';
+const ROLES_ELEGIBLES = Object.freeze(['Usuario', 'Administrador']);
 // Estado que debe tener la cuenta.
 const ESTADO_ACTIVO = 'activo';
 // Longitud máxima, en unidades UTF-16, que se usa como clave de cuenta en el limitador (el limitador admite hasta 400).
@@ -131,7 +131,7 @@ export function crearRestablecimientoService({ repositorio, cuentaRepository, id
         // Lee y bloquea la cuenta del titular para serializar emisiones y canjes concurrentes.
         const cuenta = await repositorio.leerCuentaParaRestablecer(idUsuario, t);
         // Una cuenta inexistente o que no es de Usuario (otro Administrador) no se distingue una de otra.
-        if (cuenta === null || cuenta.rol !== ROL_USUARIO) throw new ErrorAdministracion(404, 'no_encontrado');
+        if (cuenta === null || !ROLES_ELEGIBLES.includes(cuenta.rol)) throw new ErrorAdministracion(404, 'no_encontrado');
         // Solo una cuenta activa puede recibir un código.
         if (cuenta.estado !== ESTADO_ACTIVO) throw new ErrorAdministracion(409, 'cuenta_no_apta');
         // Genera el código ligado al hash vigente; el nonce es nuevo en cada emisión, incluso dentro del mismo segundo.
@@ -139,7 +139,7 @@ export function crearRestablecimientoService({ repositorio, cuentaRepository, id
         // Un unico instante para las columnas de tiempo.
         const fecha = ahoraFecha();
         // Fila de emisión: id_usuario es el TITULAR (columna con índice) para encontrar la última emisión; el actor va en id_registro. Solo la huella del nonce, nunca el código.
-        await crearAuditoria({ id_usuario: idUsuario, accion: ACCION_EMISION, entidad: 'usuarios', id_registro: idAdministrador, fecha, detalle: { resultado: 'exito', identidad_verificada: true, vigencia_segundos: VIGENCIA_SEGUNDOS, nonce_huella: generado.nonceHuella, exp: generado.exp }, created_at: fecha }, t);
+        await crearAuditoria({ id_usuario: idUsuario, accion: ACCION_EMISION, entidad: 'usuarios', id_registro: idAdministrador, fecha, detalle: { resultado: 'exito', rol_destino: cuenta.rol, identidad_verificada: true, vigencia_segundos: VIGENCIA_SEGUNDOS, nonce_huella: generado.nonceHuella, exp: generado.exp }, created_at: fecha }, t);
         // El código solo sale de la transacción si la fila quedó escrita.
         return generado;
       });
@@ -234,7 +234,7 @@ export function crearRestablecimientoService({ repositorio, cuentaRepository, id
         await verificarContrasena(cuerpo.contrasena_nueva, hashReferencia);
       }
       // La cuenta debe existir, ser la del código, de rol Usuario y estar activa, y el MAC debe corresponder al hash vigente con la vigencia válida.
-      const preaprobado = datos !== null && correoValido && typeof cuenta === 'object' && cuenta !== null && cuenta.id_usuario === datos.idUsuario && cuenta.rol === ROL_USUARIO && cuenta.estado === ESTADO_ACTIVO && hashPropio !== null && codigos.verificar({ datos, passwordHash: hashPropio });
+      const preaprobado = datos !== null && correoValido && typeof cuenta === 'object' && cuenta !== null && cuenta.id_usuario === datos.idUsuario && ROLES_ELEGIBLES.includes(cuenta.rol) && cuenta.estado === ESTADO_ACTIVO && hashPropio !== null && codigos.verificar({ datos, passwordHash: hashPropio });
       // Resultado de la verificación y del cambio: true solo si el canje se confirmó.
       let canjeado = false;
       // Solo un código preaprobado intenta el cambio.
@@ -244,7 +244,7 @@ export function crearRestablecimientoService({ repositorio, cuentaRepository, id
           // Relee y bloquea la cuenta: otro canje o emisión concurrente queda serializado.
           const bloqueada = await repositorio.leerCuentaParaRestablecer(datos.idUsuario, t);
           // Repite las comprobaciones con el estado bloqueado; cualquier cambio posterior invalida el código.
-          if (bloqueada === null || bloqueada.rol !== ROL_USUARIO || bloqueada.estado !== ESTADO_ACTIVO || !codigos.verificar({ datos, passwordHash: bloqueada.password_hash })) return false;
+          if (bloqueada === null || !ROLES_ELEGIBLES.includes(bloqueada.rol) || bloqueada.estado !== ESTADO_ACTIVO || !codigos.verificar({ datos, passwordHash: bloqueada.password_hash })) return false;
           // Lee la última emisión del titular: solo el código más reciente es válido, incluso dentro del mismo segundo.
           const ultima = await repositorio.leerUltimaEmision(datos.idUsuario, t);
           // Un código cuyo nonce no corresponde a la última emisión fue invalidado por una re-emisión.

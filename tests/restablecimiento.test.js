@@ -491,19 +491,86 @@ test('OP7: reautenticación incorrecta 403 reautenticacion_invalida, y tras 5 fa
 });
 
 // Caso de prueba: destinos no aptos.
-test('OP7: 403 operacion_sobre_si_mismo, 404 no_encontrado (inexistente u otro Administrador) y 409 cuenta_no_apta (inactiva), sin emitir', async (t) => {
+test('OP7: 403 operacion_sobre_si_mismo, 404 no_encontrado (inexistente) y 409 cuenta_no_apta (inactiva), sin emitir', async (t) => {
   // Aplicación con permiso.
   const { sesionAdmin, emitir, auditorias } = await montar(t);
   // Sesión administrativa.
   const token = await sesionAdmin();
   // Propia cuenta.
   assert.deepEqual(resumen(await emitir(token, '1')), [403, { error: 'operacion_sobre_si_mismo' }]);
-  // Cuenta inexistente y otro Administrador responden igual.
-  for (const id of ['99', '3']) assert.deepEqual(resumen(await emitir(token, id)), [404, { error: 'no_encontrado' }]);
+  // Cuenta inexistente.
+  assert.deepEqual(resumen(await emitir(token, '99')), [404, { error: 'no_encontrado' }]);
   // Cuenta inactiva.
   assert.deepEqual(resumen(await emitir(token, '4')), [409, { error: 'cuenta_no_apta' }]);
   // Ninguna escribió una fila de emisión.
   assert.equal(auditorias.some((a) => a.accion === ACCION_EMISION), false);
+});
+
+const CLAVE_AJENA = 'clave-ajena-ficticia';
+const CORREO_OTRO_ADMIN = 'otro-admin@example.test';
+
+test('OP7: emite a otro Administrador activo (201), nunca a la propia cuenta, y la auditoría lleva rol_destino sin datos personales', async (t) => {
+  const { sesionAdmin, emitir, auditorias, registros, cuentas } = await montar(t);
+  const token = await sesionAdmin();
+  const r = await emitir(token, '3');
+  assert.deepEqual([r.estado, r.cuerpo.vigencia_segundos, r.cabeceras.get('cache-control')], [201, 900, 'no-store']);
+  const fila = auditorias.find((a) => a.accion === ACCION_EMISION);
+  assert.deepEqual([fila.id_usuario, fila.id_registro, fila.detalle.rol_destino, fila.detalle.resultado], ['3', '1', 'Administrador', 'exito']);
+  assert.deepEqual(Object.keys(fila.detalle).sort(), ['exp', 'identidad_verificada', 'nonce_huella', 'resultado', 'rol_destino', 'vigencia_segundos']);
+  assert.deepEqual(resumen(await emitir(token, '1')), [403, { error: 'operacion_sobre_si_mismo' }]);
+  assert.equal(auditorias.filter((a) => a.accion === ACCION_EMISION).length, 1);
+  sinSecretos({ auditorias, registros }, [r.cuerpo.codigo, nonceDe(r.cuerpo.codigo), CORREO_OTRO_ADMIN, 'admin@example.test']);
+  assert.deepEqual([cuentas[2].rol, cuentas[2].estado], ['Administrador', 'activo']);
+});
+
+test('OP8: canjea una cuenta Administrador activa, cambia su hash, invalida sus sesiones administrativas previas y no altera su rol ni su estado', async (t) => {
+  const { pedir, sesionAdmin, emitir, canjear, cuentas, auditorias, registros } = await montar(t);
+  const emisor = await sesionAdmin();
+  const previa = (await pedir('POST', '/api/admin/sesion', { cuerpo: { correo: CORREO_OTRO_ADMIN, contrasena: CLAVE_AJENA } })).cuerpo.token;
+  const emitirComoOtroAdmin = (token, contrasena_actual) => emitir(token, '2', { identidad_verificada: true, contrasena_actual });
+  assert.equal((await emitirComoOtroAdmin(previa, CLAVE_AJENA)).estado, 201);
+  const { codigo } = (await emitir(emisor, '3')).cuerpo;
+  const hashAnterior = cuentas[2].password_hash;
+  assert.deepEqual(resumen(await canjear(codigo, { correo: CORREO_OTRO_ADMIN })), [200, { restablecido: true }]);
+  assert.notEqual(cuentas[2].password_hash, hashAnterior);
+  assert.deepEqual(resumen(await emitirComoOtroAdmin(previa, CLAVE_AJENA)), [401, { error: 'sesion_no_valida' }]);
+  assert.equal((await pedir('POST', '/api/admin/sesion', { cuerpo: { correo: CORREO_OTRO_ADMIN, contrasena: CLAVE_AJENA } })).estado, 401);
+  const nueva = await pedir('POST', '/api/admin/sesion', { cuerpo: { correo: CORREO_OTRO_ADMIN, contrasena: CLAVE_NUEVA } });
+  assert.equal(nueva.estado, 200);
+  assert.equal((await emitirComoOtroAdmin(nueva.cuerpo.token, CLAVE_NUEVA)).estado, 201);
+  assert.deepEqual([cuentas[2].rol, cuentas[2].estado], ['Administrador', 'activo']);
+  assert.deepEqual(resumen(await canjear(codigo, { correo: CORREO_OTRO_ADMIN })), NO_VALIDO);
+  const fila = auditorias.find((a) => a.accion === ACCION_CANJE);
+  assert.deepEqual([fila.id_usuario, fila.id_registro, fila.detalle], ['3', '3', { resultado: 'exito' }]);
+  sinSecretos({ auditorias, registros }, [codigo, nonceDe(codigo), CLAVE_NUEVA, CLAVE_AJENA, hashAnterior, CORREO_OTRO_ADMIN]);
+});
+
+test('OP8: un código no sirve para otra cuenta, sea Administrador o Usuario, y la cuenta Administrador inactiva da el rechazo uniforme', async (t) => {
+  const { pedir, sesionAdmin, emitir, canjear, cuentas } = await montar(t);
+  const token = await sesionAdmin();
+  const paraAdmin = (await emitir(token, '3')).cuerpo.codigo;
+  const paraUsuario = (await emitir(token, '2')).cuerpo.codigo;
+  assert.deepEqual(resumen(await canjear(paraAdmin, { correo: 'admin@example.test' })), NO_VALIDO);
+  assert.deepEqual(resumen(await canjear(paraAdmin, { correo: 'titular@example.test' })), NO_VALIDO);
+  assert.deepEqual(resumen(await canjear(paraUsuario, { correo: CORREO_OTRO_ADMIN })), NO_VALIDO);
+  cuentas[2].estado = 'inactivo';
+  assert.deepEqual(resumen(await canjear(paraAdmin, { correo: CORREO_OTRO_ADMIN })), NO_VALIDO);
+  assert.deepEqual(resumen(await emitir(token, '3')), [409, { error: 'cuenta_no_apta' }]);
+  cuentas[2].estado = 'activo';
+  assert.deepEqual(resumen(await canjear(paraAdmin, { correo: CORREO_OTRO_ADMIN, contrasena_nueva: CLAVE_NUEVA })), [200, { restablecido: true }]);
+  assert.equal((await pedir('POST', '/api/admin/sesion', { cuerpo: { correo: CORREO_OTRO_ADMIN, contrasena: CLAVE_NUEVA } })).estado, 200);
+});
+
+test('OP8: la reemisión dentro del mismo segundo invalida el código anterior también para un Administrador', async (t) => {
+  const { sesionAdmin, emitir, canjear, auditorias } = await montar(t);
+  const token = await sesionAdmin();
+  const primero = (await emitir(token, '3')).cuerpo;
+  const segundo = (await emitir(token, '3')).cuerpo;
+  assert.deepEqual([primero.vigente_hasta === segundo.vigente_hasta, primero.codigo === segundo.codigo], [true, false]);
+  assert.equal(auditorias.filter((a) => a.accion === ACCION_EMISION && a.id_usuario === '3').length, 2);
+  assert.deepEqual(resumen(await canjear(primero.codigo, { correo: CORREO_OTRO_ADMIN })), NO_VALIDO);
+  assert.deepEqual(resumen(await canjear(segundo.codigo, { correo: CORREO_OTRO_ADMIN })), [200, { restablecido: true }]);
+  assert.deepEqual(resumen(await canjear(primero.codigo, { correo: CORREO_OTRO_ADMIN })), NO_VALIDO);
 });
 
 // Caso de prueba: emisión correcta.
@@ -529,9 +596,9 @@ test('OP7: 201 con código, vigencia de 900 s y no-store; la fila de auditoría 
   // Titular en id_usuario y actor en id_registro.
   assert.deepEqual([fila.id_usuario, fila.entidad, fila.id_registro], ['2', 'usuarios', '1']);
   // TSK-118-C1 (11.1.3 §3.7 y §4.5): el detalle lleva resultado, la declaración de identidad verificada, la vigencia, la huella SHA-256 del nonce y la expiración.
-  assert.deepEqual(Object.keys(fila.detalle).sort(), ['exp', 'identidad_verificada', 'nonce_huella', 'resultado', 'vigencia_segundos']);
+  assert.deepEqual(Object.keys(fila.detalle).sort(), ['exp', 'identidad_verificada', 'nonce_huella', 'resultado', 'rol_destino', 'vigencia_segundos']);
   // Valores exactos; la huella corresponde al nonce del código entregado, que no se guarda.
-  assert.deepEqual(fila.detalle, { resultado: 'exito', identidad_verificada: true, vigencia_segundos: 900, nonce_huella: huellaNonce(nonceDe(r.cuerpo.codigo)), exp: INICIO + 900 });
+  assert.deepEqual(fila.detalle, { resultado: 'exito', rol_destino: 'Usuario', identidad_verificada: true, vigencia_segundos: 900, nonce_huella: huellaNonce(nonceDe(r.cuerpo.codigo)), exp: INICIO + 900 });
   // Fecha del reloj del servicio.
   assert.equal(fila.fecha.getTime(), INICIO * 1000);
   // Ni las auditorías ni los registros contienen el código, sus partes ni las contraseñas.
@@ -708,7 +775,7 @@ test('OP8: correo inexistente o ajeno, código alterado, nonce alterado, código
     // Cuenta inactiva después de la emisión.
     async ({ codigo, canjear, cuentas }) => { cuentas[1].estado = 'inactivo'; return canjear(codigo); },
     // Cuenta convertida en Administrador después de la emisión.
-    async ({ codigo, canjear, cuentas }) => { cuentas[1].rol = 'Administrador'; return canjear(codigo); }
+    async ({ codigo, canjear, cuentas }) => { cuentas[1].rol = 'Supervisor'; return canjear(codigo); }
   ];
   // Respuesta de referencia, que se fija con el primer caso.
   let referencia;
@@ -1020,7 +1087,7 @@ const RAMAS = {
   // Código vencido.
   vencido: [(c) => { const codigo = c.emitirPara('2', HASH_TITULAR); c.reloj.ahora = INICIO + 901; return { correo: 'titular@example.test', codigo }; }, 'codigo_no_valido', HASH_TITULAR, false],
   // Rol cambiado a Administrador.
-  rol_cambiado: [(c) => { const codigo = c.emitirPara('2', HASH_TITULAR); c.cuentas[0].rol = 'Administrador'; return { correo: 'titular@example.test', codigo }; }, 'codigo_no_valido', HASH_TITULAR, false],
+  rol_cambiado: [(c) => { const codigo = c.emitirPara('2', HASH_TITULAR); c.cuentas[0].rol = 'Supervisor'; return { correo: 'titular@example.test', codigo }; }, 'codigo_no_valido', HASH_TITULAR, false],
   // Código vacío: no analizable, no se consulta ninguna cuenta.
   codigo_vacio: [() => ({ correo: 'titular@example.test', codigo: '' }), 'codigo_no_valido', HASH_REFERENCIA, false],
   // Caracteres fuera del alfabeto.
