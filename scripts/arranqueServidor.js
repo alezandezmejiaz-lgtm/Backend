@@ -367,7 +367,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   // Repositorio de pedidos con los modelos de cuenta, rol, producto, categoria, inventario y movimientos ya definidos; Sequelize aporta el literal y el operador del UPDATE condicionado.
   const pedidoRepository = crearPedidoRepository({ ...modelosPedido, auditoriaModel, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, productoModel: modelos.productoModel, categoriaModel: modelos.categoriaModel, inventarioModel: modelos.inventarioModel, movimientoModel, crearLiteral: Sequelize.literal, operadorMayorOIgual: Op.gte });
   // Repositorio de consulta de pedidos: modelos de pedidos y de cuentas/productos ya definidos; Sequelize aporta los operadores LIKE y OR.
-  const pedidoConsultaRepository = crearPedidoConsultaRepository({ pedidoModel: modelosPedido.pedidoModel, pedidoDetalleModel: modelosPedido.pedidoDetalleModel, pagoModel: modelosPedido.pagoModel, historialEstadoPedidoModel: modelosPedido.historialEstadoPedidoModel, usuarioModel: cuentas.usuarioModel, productoModel: modelos.productoModel, operadores: { like: Op.like, or: Op.or } });
+  const pedidoConsultaRepository = crearPedidoConsultaRepository({ pedidoModel: modelosPedido.pedidoModel, pedidoDetalleModel: modelosPedido.pedidoDetalleModel, pagoModel: modelosPedido.pagoModel, historialEstadoPedidoModel: modelosPedido.historialEstadoPedidoModel, usuarioModel: cuentas.usuarioModel, productoModel: modelos.productoModel, operadores: { like: Op.like, or: Op.or, gte: Op.gte, lt: Op.lt } });
   // Agrupa los repositorios que usa el panel.
   const repositorios = {
     // Altas y auditoria.

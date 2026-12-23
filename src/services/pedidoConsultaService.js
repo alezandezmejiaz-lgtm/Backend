@@ -83,7 +83,7 @@ export function crearPedidoConsultaService({ repositorio } = {}) { // El objeto 
     // Parámetro inválido o no documentado: 400 sin eco de valores.
     if (parametros === null) throw new ErrorPedido(400, 'entrada_invalida');
     // Lee la página filtrando siempre por el titular del token.
-    const { total, filas } = await leer(() => repositorio.listarPedidos({ idUsuario, estado: parametros.estado, pagina: parametros.pagina, limite: parametros.limite }));
+    const { total, filas } = await leer(() => repositorio.listarPedidos({ idUsuario, estado: parametros.estado, desde: parametros.desde, hasta: parametros.hasta, pagina: parametros.pagina, limite: parametros.limite }));
     // Entrega los resúmenes y la paginación.
     return { datos: filas.map(aResumen), paginacion: aPaginacion(parametros, total) };
   }

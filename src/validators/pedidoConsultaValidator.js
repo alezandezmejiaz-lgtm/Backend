@@ -4,13 +4,14 @@
 
 // Validación del identificador BIGINT expresado como texto canónico (solo dígitos, hasta 19, sin ceros iniciales).
 import { esIdentificadorValido } from '../utils/identificador.js';
+import { esFechaCalendario } from '../utils/fechaEcuador.js';
 
 // Estados del ENUM aprobado de pedidos.estado.
 const ESTADOS = Object.freeze(['pendiente', 'confirmado', 'en_preparacion', 'preparado', 'entregado', 'cancelado']);
 // Parámetros del titular (E2).
-const CAMPOS_PROPIOS = Object.freeze(['estado', 'pagina', 'limite']);
+const CAMPOS_PROPIOS = Object.freeze(['estado', 'pagina', 'limite', 'desde', 'hasta']);
 // Parámetros del Administrador (E6): añade la búsqueda.
-const CAMPOS_ADMIN = Object.freeze([...CAMPOS_PROPIOS, 'busqueda']);
+const CAMPOS_ADMIN = Object.freeze(['estado', 'pagina', 'limite', 'busqueda']);
 // Tamaño de página por defecto (propuesta del contrato: 20).
 export const LIMITE_POR_DEFECTO = 20;
 // Tamaño máximo de página (contrato: 1..100).
@@ -81,6 +82,13 @@ export function validarListado(consulta, { administrador = false } = {}) {
       // Conserva el límite validado.
       resultado.limite = limite;
     }
+    for (const campo of ['desde', 'hasta']) {
+      if (claves.includes(campo)) {
+        if (!esFechaCalendario(parametros[campo])) return null;
+        resultado[campo] = parametros[campo];
+      }
+    }
+    if (resultado.desde !== undefined && resultado.hasta !== undefined && resultado.desde > resultado.hasta) return null;
     // La búsqueda, si llega (solo Administrador), es un texto de 3 a 100 caracteres sin control.
     if (claves.includes('busqueda')) {
       // El texto debe estar bien formado y sin caracteres de control.

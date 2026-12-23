@@ -204,3 +204,44 @@ test('una composición incompleta lanza TypeError sin describir lo recibido', ()
   // Modelo sin lecturas.
   assert.throws(() => montar({}, { pagoModel: {} }), TypeError);
 });
+
+import { esFechaCalendario, inicioDiaEcuador, inicioDiaSiguienteEcuador } from '../src/utils/fechaEcuador.js';
+
+const GTE = Symbol('gte');
+const LT = Symbol('lt');
+
+test('listarPedidos con desde y hasta usa parámetros de rango sobre fecha_pedido en UTC-5 combinados con titular y estado, y el conteo usa las mismas condiciones', async () => {
+  const pedido = modelo({ count: 2, findAll: [fila(30), fila(29)] });
+  const repo = montar({ pedido }, { operadores: { like: LIKE, or: OR, gte: GTE, lt: LT } });
+  await repo.listarPedidos({ idUsuario: '7', estado: 'pendiente', desde: '2027-01-01', hasta: '2027-01-31', pagina: 1, limite: 20 });
+  const donde = pedido.llamadas.find((l) => l.operacion === 'findAll').argumentos[0].where;
+  assert.deepEqual([donde.id_usuario, donde.estado, donde.fecha_pedido[GTE].toISOString(), donde.fecha_pedido[LT].toISOString()], ['7', 'pendiente', '2027-01-01T05:00:00.000Z', '2027-02-01T05:00:00.000Z']);
+  assert.equal(pedido.llamadas.find((l) => l.operacion === 'count').argumentos[0].where.fecha_pedido[GTE].getTime(), donde.fecha_pedido[GTE].getTime());
+  const soloDesde = modelo({ count: 0 });
+  await montar({ pedido: soloDesde }, { operadores: { like: LIKE, or: OR, gte: GTE, lt: LT } }).listarPedidos({ desde: '2027-03-05', pagina: 1, limite: 20 });
+  const unico = soloDesde.llamadas[0].argumentos[0].where.fecha_pedido;
+  assert.deepEqual([Object.getOwnPropertySymbols(unico).length, unico[GTE].toISOString()], [1, '2027-03-05T05:00:00.000Z']);
+  const soloHasta = modelo({ count: 0 });
+  await montar({ pedido: soloHasta }, { operadores: { like: LIKE, or: OR, gte: GTE, lt: LT } }).listarPedidos({ hasta: '2027-03-05', pagina: 1, limite: 20 });
+  assert.deepEqual([Object.getOwnPropertySymbols(soloHasta.llamadas[0].argumentos[0].where.fecha_pedido).length, soloHasta.llamadas[0].argumentos[0].where.fecha_pedido[LT].toISOString()], [1, '2027-03-06T05:00:00.000Z']);
+  const sinFechas = modelo({ count: 0 });
+  await montar({ pedido: sinFechas }, { operadores: { like: LIKE, or: OR, gte: GTE, lt: LT } }).listarPedidos({ idUsuario: '7', pagina: 1, limite: 20 });
+  assert.deepEqual(sinFechas.llamadas[0].argumentos[0].where, { id_usuario: '7' });
+});
+
+test('listarPedidos rechaza fechas inválidas o la ausencia de operadores de rango con entrada_invalida sin consultar', async () => {
+  const pedido = modelo({ count: 1 });
+  const completo = montar({ pedido }, { operadores: { like: LIKE, or: OR, gte: GTE, lt: LT } });
+  for (const parametros of [{ desde: '2027-02-30' }, { hasta: '2027-1-1' }, { desde: 5 }, { hasta: '' }]) await assert.rejects(completo.listarPedidos({ ...parametros, pagina: 1, limite: 20 }), { codigo: 'entrada_invalida' });
+  const sinRango = montar({ pedido });
+  await assert.rejects(sinRango.listarPedidos({ desde: '2027-01-01', pagina: 1, limite: 20 }), { codigo: 'entrada_invalida' });
+  assert.equal(pedido.llamadas.length, 0);
+  assert.deepEqual(await sinRango.listarPedidos({ pagina: 1, limite: 20 }), { total: 1, filas: [] });
+});
+
+test('utilidades de día de Ecuador: calendario real, año acotado y límites en UTC', () => {
+  for (const valida of ['2027-01-01', '2028-02-29', '2000-01-01', '2100-12-31']) assert.equal(esFechaCalendario(valida), true, valida);
+  for (const invalida of ['2027-02-29', '2027-04-31', '2027-13-01', '1999-12-31', '2101-01-01', '2027-1-01', '', null, undefined, 20270101]) assert.equal(esFechaCalendario(invalida), false, String(invalida));
+  assert.deepEqual([inicioDiaEcuador('2027-01-01').toISOString(), inicioDiaSiguienteEcuador('2027-01-01').toISOString(), inicioDiaSiguienteEcuador('2027-12-31').toISOString(), inicioDiaSiguienteEcuador('2028-02-28').toISOString()], ['2027-01-01T05:00:00.000Z', '2027-01-02T05:00:00.000Z', '2028-01-01T05:00:00.000Z', '2028-02-29T05:00:00.000Z']);
+  assert.throws(() => inicioDiaEcuador('2027-02-30'), TypeError);
+});

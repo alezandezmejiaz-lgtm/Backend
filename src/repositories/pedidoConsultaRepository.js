@@ -5,6 +5,7 @@
 
 // Validación del identificador BIGINT expresado como texto.
 import { esIdentificadorValido } from '../utils/identificador.js';
+import { esFechaCalendario, inicioDiaEcuador, inicioDiaSiguienteEcuador } from '../utils/fechaEcuador.js';
 // Error propio del repositorio de pedidos, con código fijo.
 import { ErrorPedidoRepository } from './pedidoRepository.js';
 
@@ -62,7 +63,8 @@ export function crearPedidoConsultaRepository({ pedidoModel, pedidoDetalleModel,
   const { like, or } = operadores;
 
   // Cuenta y lista una página de pedidos, ordenada por fecha descendente; filtra por titular, estado y búsqueda si se piden.
-  async function listarPedidos({ idUsuario, estado, busqueda, pagina, limite }) {
+  async function listarPedidos({ idUsuario, estado, busqueda, desde, hasta, pagina, limite }) {
+    if ((desde !== undefined && !esFechaCalendario(desde)) || (hasta !== undefined && !esFechaCalendario(hasta)) || ((desde !== undefined || hasta !== undefined) && (operadores.gte === undefined || operadores.lt === undefined))) throw new ErrorPedidoRepository('entrada_invalida');
     // El titular, si se pide, debe ser un identificador canónico.
     if (idUsuario !== undefined && !esIdentificadorValido(idUsuario)) throw new ErrorPedidoRepository('entrada_invalida');
     // Página y límite deben ser enteros positivos ya validados por el servicio.
@@ -75,6 +77,11 @@ export function crearPedidoConsultaRepository({ pedidoModel, pedidoDetalleModel,
       if (idUsuario !== undefined) donde.id_usuario = idUsuario;
       // Filtro por estado del ENUM.
       if (estado !== undefined) donde.estado = estado;
+      if (desde !== undefined || hasta !== undefined) {
+        donde.fecha_pedido = {};
+        if (desde !== undefined) donde.fecha_pedido[operadores.gte] = inicioDiaEcuador(desde);
+        if (hasta !== undefined) donde.fecha_pedido[operadores.lt] = inicioDiaSiguienteEcuador(hasta);
+      }
       // Búsqueda del Administrador: código exacto o nombre del cliente que contiene el texto.
       if (busqueda !== undefined) {
         // Escapa los comodines de LIKE (\, % y _) para que el texto se busque literalmente.

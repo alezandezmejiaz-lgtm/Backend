@@ -353,3 +353,49 @@ test('composición inválida lanza TypeError y el validador acepta los valores p
   // Con el modo administrador se acepta y se recorta.
   assert.deepEqual(validarListado({ busqueda: ' abc ' }, { administrador: true }), { pagina: 1, limite: 20, busqueda: 'abc' });
 });
+
+function datosConFronteras() {
+  const datos = crearDatosConsulta();
+  const poner = (id, iso) => { datos.pedidos.find((p) => p.id_pedido === id).fecha_pedido = new Date(iso); };
+  poner('1', '2027-01-01T04:59:59.999Z');
+  poner('2', '2027-01-01T05:00:00.000Z');
+  poner('3', '2027-01-02T04:59:59.999Z');
+  poner('4', '2027-01-02T05:00:00.000Z');
+  return datos;
+}
+
+test('E2 con desde y hasta: día de Ecuador inclusivo en ambos extremos, límites exactos y paginación', async () => {
+  const { servicio, llamadas } = montar({ datos: datosConFronteras() });
+  const dia = await servicio.listarPropios({ desde: '2027-01-01', hasta: '2027-01-01', limite: '100' }, '7');
+  const ids = dia.datos.map((p) => p.id_pedido);
+  assert.deepEqual([dia.paginacion.total, ids.includes('1'), ids.includes('4'), ids.includes('2'), ids.includes('3')], [23, false, false, true, true]);
+  assert.deepEqual([llamadas[0].argumentos[0].desde, llamadas[0].argumentos[0].hasta, llamadas[0].argumentos[0].idUsuario], ['2027-01-01', '2027-01-01', '7']);
+  assert.deepEqual((await servicio.listarPropios({ desde: '2027-01-02' }, '7')).datos.map((p) => p.id_pedido), ['4']);
+  assert.deepEqual((await servicio.listarPropios({ hasta: '2026-12-31' }, '7')).datos.map((p) => p.id_pedido), ['1']);
+  assert.deepEqual((await servicio.listarPropios({ desde: '2027-01-02', hasta: '2027-01-02' }, '7')).datos.map((p) => p.id_pedido), ['4']);
+  assert.deepEqual((await servicio.listarPropios({ desde: '2027-02-01' }, '7')).paginacion, { pagina: 1, limite: 20, total: 0 });
+  const pagina = await servicio.listarPropios({ desde: '2027-01-01', hasta: '2027-01-01', limite: '5', pagina: '2' }, '7');
+  assert.deepEqual([pagina.datos.length, pagina.paginacion], [5, { pagina: 2, limite: 5, total: 23 }]);
+});
+
+test('E2 con fechas se combina con el estado y nunca altera la titularidad', async () => {
+  const { servicio } = montar({ datos: datosConFronteras() });
+  assert.deepEqual((await servicio.listarPropios({ estado: 'confirmado', desde: '2027-01-01', hasta: '2027-01-01' }, '7')).datos.map((p) => p.id_pedido), ['3']);
+  assert.deepEqual((await servicio.listarPropios({ estado: 'cancelado', desde: '2027-01-01', hasta: '2027-01-01' }, '7')).datos, []);
+  assert.deepEqual((await servicio.listarPropios({ estado: 'cancelado', desde: '2027-01-02' }, '7')).datos.map((p) => p.id_pedido), ['4']);
+  const ajeno = await servicio.listarPropios({ desde: '2027-01-01', hasta: '2027-01-01' }, '8');
+  assert.deepEqual(ajeno.datos.map((p) => p.id_pedido), ['27', '26']);
+  assert.equal((await servicio.listarPropios({ desde: '2027-01-01', hasta: '2027-01-01', limite: '100' }, '8')).datos.some((p) => Number(p.id_pedido) <= 25), false);
+});
+
+test('E2 con fechas inválidas responde 400 entrada_invalida sin eco y sin consultar; el Administrador no admite desde ni hasta', async () => {
+  const { servicio, llamadas } = montar();
+  const invalidos = [{ desde: '' }, { desde: '2027-1-1' }, { desde: '27-01-01' }, { desde: '2027/01/01' }, { desde: '2027-01-01T00:00:00Z' }, { desde: '2027-01-01 ' }, { desde: '2027-02-30' }, { desde: '2027-13-01' }, { desde: '2027-00-10' }, { desde: '2027-01-00' }, { desde: '1999-12-31' }, { desde: '2101-01-01' }, { desde: 'ayer' }, { hasta: '2027-04-31' }, { hasta: 'x' }, { desde: '2027-01-02', hasta: '2027-01-01' }, { desde: ['2027-01-01', '2027-01-02'] }, { hasta: { a: 1 } }, { desde: '2027-01-01', rango: '1' }];
+  for (const consulta of invalidos) esperarError(await rechazo(servicio.listarPropios(consulta, '7')), 400, 'entrada_invalida');
+  assert.equal(llamadas.length, 0);
+  assert.equal((await servicio.listarPropios({ desde: '2028-02-29', hasta: '2028-02-29' }, '7')).paginacion.total, 0);
+  assert.deepEqual(validarListado({ desde: '2027-01-01', hasta: '2027-01-01' }), { pagina: 1, limite: 20, desde: '2027-01-01', hasta: '2027-01-01' });
+  assert.equal(validarListado({ desde: '2027-01-01' }, { administrador: true }), null);
+  assert.equal(validarListado({ hasta: '2027-01-01' }, { administrador: true }), null);
+  esperarError(await rechazo(servicio.listarAdmin({ desde: '2027-01-01' })), 400, 'entrada_invalida');
+});

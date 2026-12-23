@@ -367,3 +367,22 @@ test('los parámetros, los nombres, los códigos y las credenciales no aparecen 
   // Ningún registro contiene secretos ni datos personales.
   for (const linea of registros) for (const secreto of [usuario, admin, CLAVE, 'Ana Ficticia', 'PED-0003', '0991234567', 'secreto-interno', 'busqueda=']) assert.equal(linea.includes(secreto), false);
 });
+
+test('GET /api/pedidos con desde y hasta: rango inclusivo, combinación con estado, titularidad y 400 sin eco; el panel no admite fechas', async (t) => {
+  const { pedir, sesionUsuario, sesionAdmin } = await montar(t);
+  const token = await sesionUsuario();
+  const dia = await pedir('GET', '/api/pedidos?desde=2027-01-01&hasta=2027-01-01&limite=100', { token });
+  assert.deepEqual([dia.estado, dia.cuerpo.paginacion, dia.cabeceras.get('cache-control')], [200, { pagina: 1, limite: 100, total: 25 }, 'no-store']);
+  assert.equal(dia.cuerpo.datos.every((p) => Number(p.id_pedido) <= 25), true);
+  assert.deepEqual((await pedir('GET', '/api/pedidos?desde=2027-01-01&hasta=2027-01-01&estado=confirmado', { token })).cuerpo.datos.map((p) => p.id_pedido), ['3']);
+  assert.deepEqual((await pedir('GET', '/api/pedidos?desde=2027-01-02', { token })).cuerpo, { datos: [], paginacion: { pagina: 1, limite: 20, total: 0 } });
+  assert.deepEqual((await pedir('GET', '/api/pedidos?hasta=2026-12-31', { token })).cuerpo.paginacion.total, 0);
+  const ajeno = await pedir('GET', '/api/pedidos?desde=2027-01-01&hasta=2027-01-01', { token: await sesionUsuario('beto@example.test') });
+  assert.deepEqual(ajeno.cuerpo.datos.map((p) => p.id_pedido), ['27', '26']);
+  for (const consulta of ['desde=2027-02-30', 'desde=ayer', 'hasta=2027-1-1', 'desde=2027-01-02&hasta=2027-01-01', 'desde=2027-01-01&desde=2027-01-02', 'desde=', 'desde[a]=1']) {
+    const r = await pedir('GET', `/api/pedidos?${consulta}`, { token });
+    assert.deepEqual([r.estado, r.cuerpo], [400, { error: 'entrada_invalida' }], consulta);
+  }
+  const admin = await sesionAdmin();
+  assert.deepEqual((await pedir('GET', '/api/admin/pedidos?desde=2027-01-01', { token: admin })).cuerpo, { error: 'entrada_invalida' });
+});

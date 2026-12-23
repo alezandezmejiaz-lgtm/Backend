@@ -69,7 +69,7 @@ export function crearRepositorioConsulta({ datos = crearDatosConsulta(), usuario
         // Anota la llamada.
         pasar('listarPedidos', [parametros]);
         // Filtra por titular, estado y búsqueda.
-        const filtrados = datos.pedidos.filter((p) => (parametros.idUsuario === undefined || p.id_usuario === parametros.idUsuario) && (parametros.estado === undefined || p.estado === parametros.estado) && (parametros.busqueda === undefined || p.codigo === parametros.busqueda || usuarios.some((u) => u.id_usuario === p.id_usuario && u.nombre_completo.toLowerCase().includes(parametros.busqueda.toLowerCase()))));
+        const filtrados = datos.pedidos.filter((p) => (parametros.idUsuario === undefined || p.id_usuario === parametros.idUsuario) && (parametros.estado === undefined || p.estado === parametros.estado) && (parametros.desde === undefined || p.fecha_pedido.getTime() >= Date.parse(`${parametros.desde}T05:00:00.000Z`)) && (parametros.hasta === undefined || p.fecha_pedido.getTime() < Date.parse(`${parametros.hasta}T05:00:00.000Z`) + 86400000) && (parametros.busqueda === undefined || p.codigo === parametros.busqueda || usuarios.some((u) => u.id_usuario === p.id_usuario && u.nombre_completo.toLowerCase().includes(parametros.busqueda.toLowerCase()))));
         // Orden fecha_pedido DESC e id_pedido DESC.
         const ordenados = [...filtrados].sort((a, b) => b.fecha_pedido - a.fecha_pedido || comparar(b.id_pedido, a.id_pedido));
         // Página solicitada.
