@@ -63,6 +63,7 @@ import { crearPerfilUsuarioService } from '../services/perfilUsuarioService.js';
 import { crearInventarioService } from '../services/inventarioService.js';
 import { leerCoberturaDeEntorno } from '../services/coberturaService.js';
 import { crearDireccionesService } from '../services/direccionesService.js';
+import { crearConfiguracionService } from '../services/configuracionService.js';
 import { crearCoberturaValidacionService } from '../services/coberturaValidacionService.js';
 import { crearCoberturaController } from '../controllers/coberturaController.js';
 import { registrarRutasCobertura } from '../routes/coberturaRoutes.js';
@@ -155,6 +156,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const limitadorReautenticacionAdmin = repositorios.cuentasAdmin === undefined && repositorios.restablecimiento === undefined ? undefined : crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 5, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   const servicioCuentasAdmin = repositorios.cuentasAdmin === undefined ? undefined : crearCuentasAdminService({ repositorio: repositorios.cuentasAdmin, autorizarPermisos: sesion.autorizarPermisos, identidadRepository: repositorios.identidades, verificarContrasena, generarHash, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t), limitadorReautenticacion: limitadorReautenticacionAdmin });
   const servicioDirecciones = repositorios.direcciones === undefined ? undefined : crearDireccionesService({ repositorio: repositorios.direcciones, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
+  const servicioConfiguracion = repositorios.configuracion === undefined ? undefined : crearConfiguracionService({ repositorio: repositorios.configuracion, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   const servicioInventario = repositorios.inventario === undefined ? undefined : crearInventarioService({ repositorio: repositorios.inventario, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   // TSK-118: servicio de recuperacion asistida; solo existe con los repositorios inyectados, y sin el no cambia el comportamiento actual.
   const servicioRestablecimiento = repositorios.restablecimiento === undefined ? undefined : (() => {
@@ -209,7 +211,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   });
   // TSK-086 (E17) y TSK-087 (E1): CORS de cotizaciones y pedidos, solo para las rutas que se registran; mismo origen de Capacitor, solo POST y sin cookies.
   // TSK-091: /api/pedidos tambien se publica si se registran las consultas E2/E3 de la app (GET); /api/admin/* no lleva CORS (AdminWeb usa mismo origen por proxy).
-  const rutasConCors = [...(cotizaciones !== undefined ? ['/api/cotizaciones'] : []), ...(coberturaValidacion !== undefined ? ['/api/cobertura'] : []), ...(pedidos !== undefined || pedidosConsulta !== undefined ? ['/api/pedidos'] : [])];
+  const rutasConCors = [...(cotizaciones !== undefined ? ['/api/cotizaciones'] : []), ...(coberturaValidacion !== undefined ? ['/api/cobertura'] : []), ...(repositorios.configuracion !== undefined ? ['/api/negocio'] : []), ...(pedidos !== undefined || pedidosConsulta !== undefined ? ['/api/pedidos'] : [])];
   // Metodos permitidos en /api/pedidos segun lo que realmente se registra: GET (consultas) y POST (registro).
   const metodosPedidos = [pedidosConsulta !== undefined ? 'GET' : null, pedidos !== undefined ? 'POST' : null].filter(Boolean).join(',');
   // Solo se instala el manejador si hay alguna ruta registrada.
@@ -219,7 +221,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       // La respuesta depende del origen recibido.
       res.set('Vary', 'Origin');
       // Autoriza exclusivamente el origen de Capacitor; cotizaciones solo POST y pedidos los metodos registrados.
-      if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': req.baseUrl === '/api/pedidos' ? metodosPedidos : 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
+      if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': req.baseUrl === '/api/pedidos' ? metodosPedidos : req.baseUrl === '/api/negocio' ? 'GET' : 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
       // La preflight termina sin cuerpo ni credenciales.
       if (req.method === 'OPTIONS') return res.set('Cache-Control', 'no-store').status(204).end();
       // Continua.
@@ -271,7 +273,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     return res.sendFile(join(almacen.carpeta, req.params.nombre), { cacheControl: false, headers: { 'Cache-Control': 'public, max-age=86400' } }, (error) => { if (error && !res.headersSent) res.status(404).end(); });
   });
   // Rutas del panel.
-  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin, inventario: servicioInventario }) });
+  registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin, inventario: servicioInventario, configuracion: servicioConfiguracion }) });
   // Rutas de registro y sesion de Usuario; TSK-118: incluye el canje publico del codigo si hay servicio de restablecimiento.
   registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento, perfilUsuario: servicioPerfilUsuario, direcciones: servicioDirecciones }) });
   if (coberturaValidacion !== undefined) registrarRutasCobertura({ app, express, controlador: crearCoberturaController({ validacion: crearCoberturaValidacionService({ cobertura }) }) });

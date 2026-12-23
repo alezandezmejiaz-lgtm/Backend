@@ -39,6 +39,7 @@ import { crearCuentasAdminRepository } from '../src/repositories/cuentasAdminRep
 import { crearInventarioRepository } from '../src/repositories/inventarioRepository.js';
 import { crearDireccionRepository } from '../src/repositories/direccionRepository.js';
 import { crearDireccionUsuarioRepository } from '../src/repositories/direccionUsuarioRepository.js';
+import { crearConfiguracionRepository } from '../src/repositories/configuracionRepository.js';
 import { definirDireccionModel } from '../src/models/direccionModel.js';
 import { crearPerfilUsuarioRepository } from '../src/repositories/perfilUsuarioRepository.js';
 // Repositorios.
@@ -384,7 +385,8 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     cuentasAdmin: crearCuentasAdminRepository({ sequelize, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel }),
     inventario: crearInventarioRepository({ sequelize, inventarioModel: modelos.inventarioModel, movimientoModel }),
     perfilUsuario: crearPerfilUsuarioRepository({ usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel }),
-    direcciones: crearDireccionUsuarioRepository({ direccionModel: definirDireccionModel(sequelize, DataTypes) })
+    direcciones: crearDireccionUsuarioRepository({ direccionModel: definirDireccionModel(sequelize, DataTypes) }),
+    configuracion: crearConfiguracionRepository({ configuracionModel: modelosPedido.configuracionNegocioModel })
   };
   // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
   const configuracionCotizacion = leerConfiguracionCotizacion(entorno);

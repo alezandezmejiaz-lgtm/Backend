@@ -98,7 +98,7 @@ export function interpretarHorario(valor) {
 }
 
 // Interpreta un objeto con exactamente las claves booleanas indicadas; null si no es válido.
-function interpretarBanderas(valor, claves) {
+export function interpretarBanderas(valor, claves) {
   // Lee el JSON.
   const objeto = leerJson(valor);
   // Debe ser un objeto con exactamente esas claves.
@@ -107,7 +107,7 @@ function interpretarBanderas(valor, claves) {
   return Object.fromEntries(claves.map((clave) => [clave, objeto[clave]]));
 }
 
-function interpretarModalidades(valor) {
+export function interpretarModalidades(valor) {
   const objeto = leerJson(valor);
   if (!esObjeto(objeto) || typeof objeto.retiro !== 'boolean') return null;
   const claves = Object.keys(objeto);
