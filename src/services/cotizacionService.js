@@ -18,6 +18,7 @@ import { derivarCodigoPedido, FORMATO_ID_COTIZACION } from '../utils/codigoPedid
 import { MAXIMO_CENTIMOS, centimosATexto, textoACentimos } from '../utils/centimos.js';
 // Validación del identificador BIGINT en texto.
 import { esIdentificadorValido } from '../utils/identificador.js';
+import { resolverEntregaDomicilio } from './coberturaService.js';
 
 // Estados del pedido que acepta el esquema aprobado (ENUM de pedidos.estado).
 const ESTADOS_PEDIDO = new Set(['pendiente', 'confirmado', 'en_preparacion', 'preparado', 'entregado', 'cancelado']);
@@ -43,7 +44,8 @@ function aIso(segundos) {
 }
 
 // Crea el servicio; la clave y la duración se inyectan y no tienen valor por defecto: si faltan, toda cotización responde 503.
-export function crearCotizacionService({ configuracion, leerProductosPorIds, leerExistenciasPorIds, buscarPedidoPorCodigo, ahoraSegundos, generarIdCotizacion = generarIdAleatorio } = {}) { // El objeto vacío lleva al error de composición.
+export function crearCotizacionService({ configuracion, leerProductosPorIds, leerExistenciasPorIds, buscarPedidoPorCodigo, ahoraSegundos, generarIdCotizacion = generarIdAleatorio, cobertura, leerDireccion } = {}) { // El objeto vacío lleva al error de composición.
+  if ((cobertura !== undefined && typeof cobertura?.evaluar !== 'function') || (leerDireccion !== undefined && typeof leerDireccion !== 'function')) throw new TypeError('Dependencias de cotización incompletas.');
   // Las dos funciones de lectura de datos y de reloj son imprescindibles: su ausencia es un error de composición, no de configuración.
   if (typeof leerProductosPorIds !== 'function' || typeof ahoraSegundos !== 'function' || typeof generarIdCotizacion !== 'function') throw new TypeError('Dependencias de cotización incompletas.');
   // La búsqueda del pedido de la cotización anterior es opcional hasta el incremento 2 (el repositorio de pedidos aún no existe).
@@ -138,7 +140,16 @@ export function crearCotizacionService({ configuracion, leerProductosPorIds, lee
     // Cuerpo inválido: 400 sin eco de valores.
     if (datos === null) throw new ErrorAdministracion(400, 'entrada_invalida');
     // El polígono de cobertura de Junín no está definido: todo domicilio responde igual que el contrato (§7.3).
-    if (datos.modalidad_entrega === 'domicilio') throw new ErrorAdministracion(409, 'cobertura_no_configurada');
+    let puntoEntrega = null;
+    if (datos.modalidad_entrega === 'domicilio') {
+      const entrega = await resolverEntregaDomicilio({ cobertura, leerDireccion, idDireccion: datos.id_direccion, idUsuario });
+      if (entrega.resultado === 'no_disponible') throw indisponible();
+      if (entrega.resultado === 'invalido') throw new ErrorAdministracion(400, 'entrada_invalida');
+      if (entrega.resultado === 'sin_ubicacion') throw new ErrorAdministracion(422, 'direccion_sin_ubicacion');
+      if (entrega.resultado === 'fuera') throw new ErrorAdministracion(422, 'fuera_de_cobertura');
+      if (entrega.resultado !== 'dentro') throw new ErrorAdministracion(409, 'cobertura_no_configurada');
+      puntoEntrega = entrega.punto;
+    }
     // Toma el instante del servidor, una sola vez por solicitud.
     const ahora = leerReloj();
     // Carga útil de la cotización anterior, si llegó y es válida.
@@ -247,6 +258,7 @@ export function crearCotizacionService({ configuracion, leerProductosPorIds, lee
         exp: ahora + duracionSegundos,
         // Modalidad cotizada.
         modalidad_entrega: datos.modalidad_entrega,
+        ...(puntoEntrega === null ? {} : { id_direccion: datos.id_direccion, punto_entrega: puntoEntrega }),
         // Líneas con el precio que queda fijado (S1).
         lineas: lineas.map((linea) => ({ id_producto: linea.id_producto, cantidad: linea.cantidad, precio_unitario: linea.precio_unitario })),
         // Importes en texto con dos decimales.

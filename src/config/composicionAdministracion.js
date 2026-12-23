@@ -61,6 +61,7 @@ import { crearRestablecimientoService } from '../services/restablecimientoServic
 import { crearCuentasAdminService } from '../services/cuentasAdminService.js';
 import { crearPerfilUsuarioService } from '../services/perfilUsuarioService.js';
 import { crearInventarioService } from '../services/inventarioService.js';
+import { leerCoberturaDeEntorno } from '../services/coberturaService.js';
 // TSK-118: emisor y verificador del codigo de restablecimiento.
 import { crearCodigoRestablecimiento } from '../utils/codigoRestablecimiento.js';
 
@@ -108,6 +109,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const clavesJwt = leerClavesJwt(entorno);
   // TSK-118: falla cerrada; solo si se entregaron los repositorios de recuperacion se exige RESTABLECIMIENTO_CLAVE (la lectura lanza un mensaje fijo sin mostrar el valor).
   const claveRestablecimiento = repositorios.restablecimiento === undefined ? undefined : leerClaveRestablecimiento(entorno);
+  const cobertura = cotizaciones === undefined && pedidos === undefined ? undefined : leerCoberturaDeEntorno(entorno);
   // Fabrica limitadores en memoria con los mismos limites (RNF-014).
   const nuevoLimitador = () => crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 20, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   // Limitador del volumen general y del inicio de sesion administrativo.
@@ -282,7 +284,9 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       // Reloj del servidor en segundos UTC, sustituible en pruebas.
       ahoraSegundos: cotizaciones.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)),
       // Generador del identificador de cotizacion; si es undefined se usa el aleatorio del servicio.
-      generarIdCotizacion: cotizaciones.generarIdCotizacion
+      generarIdCotizacion: cotizaciones.generarIdCotizacion,
+      cobertura,
+      leerDireccion: cotizaciones.leerDireccion
     });
     // Registra la ruta con el controlador y la sesion de Usuario ya compuesta.
     registrarRutasCotizacion({ app, express, controlador: crearCotizacionController({ sesion: sesionUsuario, cotizacion }) });
@@ -306,7 +310,9 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       // Maximo de intentos ante interbloqueo; undefined usa el valor provisional del servicio.
       maximoIntentos: pedidos.maximoIntentos,
       // Espera entre reintentos; undefined usa la espera real.
-      esperar: pedidos.esperar
+      esperar: pedidos.esperar,
+      cobertura,
+      leerDireccion: pedidos.leerDireccion ?? cotizaciones?.leerDireccion
     });
     // Registra la ruta con el controlador y la sesion de Usuario ya compuesta.
     registrarRutasPedido({ app, express, controlador: crearPedidoController({ sesion: sesionUsuario, pedidos: pedidoService }) });

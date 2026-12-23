@@ -37,6 +37,7 @@ import { crearEdadRepository } from '../src/repositories/edadRepository.js';
 import { crearRestablecimientoRepository } from '../src/repositories/restablecimientoRepository.js';
 import { crearCuentasAdminRepository } from '../src/repositories/cuentasAdminRepository.js';
 import { crearInventarioRepository } from '../src/repositories/inventarioRepository.js';
+import { crearDireccionRepository } from '../src/repositories/direccionRepository.js';
 import { crearPerfilUsuarioRepository } from '../src/repositories/perfilUsuarioRepository.js';
 // Repositorios.
 import { crearCatalogoRepository } from '../src/repositories/catalogoRepository.js';
@@ -384,6 +385,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   };
   // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
   const configuracionCotizacion = leerConfiguracionCotizacion(entorno);
+  const direccionRepository = crearDireccionRepository({ sequelize });
   // Verificador de edad: solo existe si el launcher entrego una fabrica; el launcher real nunca la entrega.
   const verificarEdad = typeof crearVerificadorEdad === 'function' ? crearVerificadorEdad({ usuarioModel: cuentas.usuarioModel }) : undefined;
   // Entrega lo que recibe componerServidorLocal; «verificarEdad» solo aparece cuando existe.
@@ -397,9 +399,9 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     // Almacen local de fotografias.
     almacen: crearAlmacenImagenes(fileURLToPath(new URL('../uploads/productos', import.meta.url))),
     // Cotizaciones (E17).
-    cotizaciones: { configuracion: configuracionCotizacion, leerProductosPorIds: catalogoRepository.buscarProductosActivosPorIds, leerExistenciasPorIds: existenciasRepository.leerPorProductos },
+    cotizaciones: { configuracion: configuracionCotizacion, leerProductosPorIds: catalogoRepository.buscarProductosActivosPorIds, leerExistenciasPorIds: existenciasRepository.leerPorProductos, leerDireccion: direccionRepository.leerCoordenadas },
     // Registro de pedidos (E1): sin verificarEdad ni push salvo que el launcher aislado lo entregue.
-    pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository, ...(verificarEdad ? { verificarEdad } : {}) },
+    pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository, leerDireccion: direccionRepository.leerCoordenadas, ...(verificarEdad ? { verificarEdad } : {}) },
     // Confirmacion de pedidos (E8): igual que E1 respecto de la edad.
     pedidosAdmin: { repositorio: pedidoRepository, ...(verificarEdad ? { verificarEdad } : {}) },
     // Consultas de pedidos (E2, E3, E6 y E7).

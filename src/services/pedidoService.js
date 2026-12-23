@@ -20,6 +20,7 @@ import { centimosATexto, textoACentimos } from '../utils/centimos.js';
 import { esIdentificadorValido } from '../utils/identificador.js';
 // Interpretación estricta de configuracion_negocio y evaluación del horario.
 import { estaAbierto, interpretarConfiguracionNegocio } from '../utils/horarioNegocio.js';
+import { resolverEntregaDomicilio } from './coberturaService.js';
 
 // Longitud mínima de la clave con la que se deriva el código del pedido.
 const BYTES_MINIMOS_CLAVE = 32;
@@ -79,7 +80,8 @@ function clasificarCruda(error) {
 }
 
 // Crea el servicio; la configuración, el repositorio y las dependencias se inyectan sin valores por defecto salvo los reintentos provisionales.
-export function crearPedidoService({ configuracion, repositorio, enTransaccion, ahoraSegundos, verificarEdad, notificarPush, maximoIntentos = INTENTOS_PROVISIONALES, esperar = esperarReal, aleatorio = Math.random } = {}) { // El objeto vacío lleva al error de composición.
+export function crearPedidoService({ configuracion, repositorio, enTransaccion, ahoraSegundos, verificarEdad, notificarPush, maximoIntentos = INTENTOS_PROVISIONALES, esperar = esperarReal, aleatorio = Math.random, cobertura, leerDireccion } = {}) { // El objeto vacío lleva al error de composición.
+  if ((cobertura !== undefined && typeof cobertura?.evaluar !== 'function') || (leerDireccion !== undefined && typeof leerDireccion !== 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
   // Operaciones del repositorio que el servicio necesita.
   const operaciones = ['buscarPorCodigo', 'leerTelefonoUsuario', 'leerConfiguracionNegocio', 'listarAdministradoresActivos', 'bloquearProductoActivo', 'crearPedido', 'crearDetalles', 'crearPago', 'crearHistorial', 'crearAuditoria', 'crearNotificaciones'];
   // Exige el repositorio completo, la transacción, el reloj y funciones válidas: su ausencia es un error de composición, no de configuración.
@@ -174,7 +176,7 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     // Líneas persistidas, con el mismo formato; los precios no se comparan.
     const guardadas = fila.detalles.map((linea) => `${linea.id_producto}:${linea.cantidad}`).sort();
     // Compara modalidad, dirección, método de pago, observaciones normalizadas y líneas.
-    const igual = fila.modalidad_entrega === contexto.carga.modalidad_entrega && fila.id_direccion === null && fila.metodo_pago === contexto.datos.metodo_pago && normalizar(fila.observaciones) === normalizar(contexto.datos.observaciones) && pedidas.length === guardadas.length && pedidas.every((valor, i) => valor === guardadas[i]);
+    const igual = fila.modalidad_entrega === contexto.carga.modalidad_entrega && fila.id_direccion === (contexto.carga.modalidad_entrega === 'domicilio' ? contexto.carga.id_direccion : null) && fila.metodo_pago === contexto.datos.metodo_pago && normalizar(fila.observaciones) === normalizar(contexto.datos.observaciones) && pedidas.length === guardadas.length && pedidas.every((valor, i) => valor === guardadas[i]);
     // Contenido distinto: 409 genérico.
     if (!igual) throw new ErrorPedido(409, 'conflicto_idempotencia');
     // Mismo contenido: 200 con el pedido original en su estado actual, sin crear nada.
@@ -222,11 +224,19 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     // Sin configuración válida el registro se rechaza.
     if (negocio === null) throw mutable(409, 'horario_no_configurado');
     // El retiro debe estar habilitado; si no, la configuración no permite este registro.
-    if (negocio.modalidades.retiro !== true) throw mutable(409, 'horario_no_configurado');
+    if (negocio.modalidades[carga.modalidad_entrega] !== true) throw mutable(409, 'horario_no_configurado');
     // El efectivo debe estar habilitado en la configuración.
     if (negocio.metodos.efectivo !== true) throw mutable(422, 'metodo_pago_no_habilitado');
     // El horario debe permitir el registro en este instante.
     if (!estaAbierto(negocio.horario, ahora)) throw mutable(409, 'fuera_de_horario');
+    if (carga.modalidad_entrega === 'domicilio') {
+      const entrega = await resolverEntregaDomicilio({ cobertura, leerDireccion, idDireccion: carga.id_direccion, idUsuario });
+      if (entrega.resultado === 'no_disponible') throw indisponible();
+      if (entrega.resultado === 'invalido') throw new ErrorPedido(400, 'entrada_invalida');
+      if (entrega.resultado === 'sin_ubicacion') throw mutable(422, 'direccion_sin_ubicacion');
+      if (entrega.resultado === 'fuera') throw mutable(422, 'fuera_de_cobertura');
+      if (entrega.resultado !== 'dentro') throw mutable(409, 'cobertura_no_configurada');
+    }
     // Declara el teléfono.
     let telefono;
     // Protege la lectura del teléfono.
@@ -282,7 +292,7 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     // Fecha del registro, igual a T0.
     const fecha = new Date(T0 * 1000);
     // Inserta el pedido; la clave duplicada de codigo la resuelve el servicio.
-    const idPedido = await repositorio.crearPedido({ id_usuario: idUsuario, id_direccion: null, codigo, estado: 'pendiente', modalidad_entrega: carga.modalidad_entrega, subtotal: carga.subtotal, costo_entrega: carga.costo_entrega, total: carga.total, observaciones: datos.observaciones, fecha_pedido: fecha, created_at: fecha, updated_at: fecha }, t);
+    const idPedido = await repositorio.crearPedido({ id_usuario: idUsuario, id_direccion: carga.modalidad_entrega === 'domicilio' ? carga.id_direccion : null, codigo, estado: 'pendiente', modalidad_entrega: carga.modalidad_entrega, subtotal: carga.subtotal, costo_entrega: carga.costo_entrega, total: carga.total, observaciones: datos.observaciones, fecha_pedido: fecha, created_at: fecha, updated_at: fecha }, t);
     // Inserta las líneas con el precio firmado y su subtotal calculado en céntimos.
     await repositorio.crearDetalles(carga.lineas.map((linea) => ({ id_pedido: idPedido, id_producto: linea.id_producto, cantidad: linea.cantidad, precio_unitario: linea.precio_unitario, subtotal: centimosATexto(BigInt(linea.cantidad) * textoACentimos(linea.precio_unitario)), created_at: fecha, updated_at: fecha })), t);
     // Crea el pago en efectivo pendiente por el total, en la misma transacción.
@@ -374,9 +384,11 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     // El total aceptado por el cliente debe ser el total firmado, no el precio vivo.
     if (textoACentimos(datos.total_cotizado) !== textoACentimos(carga.total)) throw new ErrorPedido(409, 'precio_cambiado', { detalle: { total_cotizado: carga.total } });
     // El polígono de cobertura de Junín no está definido: toda cotización de domicilio se rechaza igual que el contrato.
-    if (carga.modalidad_entrega === 'domicilio') throw new ErrorPedido(409, 'cobertura_no_configurada');
+    if (carga.modalidad_entrega === 'domicilio') {
+      if (cobertura?.configurada !== true || leerDireccion === undefined) throw new ErrorPedido(409, 'cobertura_no_configurada');
+      if (datos.id_direccion !== carga.id_direccion) throw new ErrorPedido(422, 'cotizacion_invalida');
     // Con una cotización de retiro no se admite id_direccion.
-    if (datos.id_direccion !== undefined) throw new ErrorPedido(400, 'entrada_invalida');
+    } else if (datos.id_direccion !== undefined) throw new ErrorPedido(400, 'entrada_invalida');
     // Deriva el código del pedido desde el titular y la cotización.
     const codigo = derivarCodigoPedido({ clave: clavePedidos, idUsuario, idCotizacion: carga.id_cotizacion });
     // Agrupa lo que comparten los pasos siguientes.

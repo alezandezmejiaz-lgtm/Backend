@@ -38,6 +38,8 @@ const CLAVES_CARGA = ['v', 'kid', 'id_cotizacion', 'sub', 'iat', 'exp', 'modalid
 const CLAVE_DIRECCION = 'id_direccion';
 // Claves exactas de cada línea de la carga.
 const CLAVES_LINEA = ['id_producto', 'cantidad', 'precio_unitario'];
+const CLAVE_PUNTO_ENTREGA = 'punto_entrega';
+const FORMATO_COORDENADA = /^-?[0-9]{1,3}(\.[0-9]{1,8})?$/;
 // Decodificador UTF-8 estricto: rechaza secuencias inválidas en lugar de sustituirlas.
 const DECODIFICADOR = new TextDecoder('utf-8', { fatal: true });
 
@@ -59,12 +61,19 @@ function clavesExactas(objeto, obligatorias, opcionales = []) {
   return claves.every((clave) => obligatorias.includes(clave) || opcionales.includes(clave));
 }
 
+function puntoEntregaValido(punto) {
+  if (!esObjetoPlano(punto) || !clavesExactas(punto, ['latitud', 'longitud'])) return false;
+  const { latitud, longitud } = punto;
+  if (typeof latitud !== 'string' || typeof longitud !== 'string' || !FORMATO_COORDENADA.test(latitud) || !FORMATO_COORDENADA.test(longitud)) return false;
+  return Math.abs(Number(latitud)) <= 90 && Math.abs(Number(longitud)) <= 180;
+}
+
 // Comprueba la coherencia interna de una carga ya interpretada; devuelve un motivo fijo o null si es coherente.
 export function comprobarCoherenciaCarga(carga) {
   // La carga debe ser un objeto literal.
   if (!esObjetoPlano(carga)) return 'carga_no_objeto';
   // Solo se admiten las claves previstas, para que ningún dato ajeno viaje firmado sin revisión.
-  if (!clavesExactas(carga, CLAVES_CARGA, [CLAVE_DIRECCION])) return 'claves_no_admitidas';
+  if (!clavesExactas(carga, CLAVES_CARGA, [CLAVE_DIRECCION, CLAVE_PUNTO_ENTREGA])) return 'claves_no_admitidas';
   // La versión debe ser la vigente, porque define el algoritmo.
   if (carga.v !== VERSION_TOKEN) return 'version_desconocida';
   // El identificador de clave debe tener la forma esperada.
@@ -81,6 +90,7 @@ export function comprobarCoherenciaCarga(carga) {
   if (typeof carga.modalidad_entrega !== 'string' || !MODALIDADES.has(carga.modalidad_entrega)) return 'modalidad_no_valida';
   // Una dirección solo existe en domicilio y es obligatoria en él.
   if (carga.modalidad_entrega === 'domicilio' ? !esIdentificadorValido(carga.id_direccion) : Object.hasOwn(carga, CLAVE_DIRECCION)) return 'direccion_incoherente';
+  if (Object.hasOwn(carga, CLAVE_PUNTO_ENTREGA) && (carga.modalidad_entrega !== 'domicilio' || !puntoEntregaValido(carga[CLAVE_PUNTO_ENTREGA]))) return 'punto_entrega_incoherente';
   // Las líneas deben ser una lista de 1 a 50 elementos.
   if (!Array.isArray(carga.lineas) || carga.lineas.length < 1 || carga.lineas.length > MAXIMO_LINEAS) return 'lineas_no_validas';
   // Acumula la suma de las líneas en céntimos BigInt.
