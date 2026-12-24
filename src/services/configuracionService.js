@@ -100,10 +100,22 @@ function proyectarAdministrativa(fila) {
   };
 }
 
-export function crearConfiguracionService({ repositorio, autorizarPermisos, enTransaccion, crearAuditoria, ahora = () => new Date(), esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms)) } = {}) {
+export function crearConfiguracionService({ repositorio, autorizarPermisos, enTransaccion, crearAuditoria, ahora = () => new Date(), esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms)), bancaMovil } = {}) {
   const completo = OPERACIONES_REPOSITORIO.every((nombre) => typeof repositorio?.[nombre] === 'function')
-    && [autorizarPermisos, enTransaccion, crearAuditoria, ahora, esperar].every((operacion) => typeof operacion === 'function');
+    && [autorizarPermisos, enTransaccion, crearAuditoria, ahora, esperar].every((operacion) => typeof operacion === 'function')
+    && (bancaMovil === undefined || (typeof bancaMovil?.almacen?.disponible === 'function' && typeof bancaMovil?.datosBancarios?.leer === 'function'));
   if (!completo) throw new TypeError('Dependencias de configuración incompletas.');
+
+  async function bancaDisponible() {
+    if (bancaMovil === undefined) return false;
+    try {
+      if ((await bancaMovil.almacen.disponible()) !== true) return false;
+      await bancaMovil.datosBancarios.leer();
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   const esReintentable = (error) => ['interbloqueo', 'espera_bloqueo'].includes(error?.codigo) || [error?.original?.errno, error?.parent?.errno, error?.errno].some((errno) => errno === 1213 || errno === 1205);
 
@@ -141,7 +153,7 @@ export function crearConfiguracionService({ repositorio, autorizarPermisos, enTr
       telefono: fila.telefono,
       horarios: { zona: 'America/Guayaquil', dias: [...negocio.horario].sort(([a], [b]) => a - b).map(([dia, [abre, cierra]]) => ({ dia, abre: hhmm(abre), cierra: hhmm(cierra) })) },
       modalidades: { retiro: negocio.modalidades.retiro, domicilio: negocio.modalidades.domicilio !== false },
-      metodos_pago: { efectivo: negocio.metodos.efectivo, banca_movil: false }
+      metodos_pago: { efectivo: negocio.metodos.efectivo, banca_movil: negocio.metodos.banca_movil === true && await bancaDisponible() }
     };
   }
 
@@ -158,7 +170,7 @@ export function crearConfiguracionService({ repositorio, autorizarPermisos, enTr
     return transaccionar(async (t) => {
       const actual = await repositorio.leerConfiguracionBloqueada(t);
       if (actual === null) throw noEncontrada();
-      if (valores.metodos_pago_json?.banca_movil === true) throw new ErrorAdministracion(409, 'metodo_pago_no_habilitado');
+      if (valores.metodos_pago_json?.banca_movil === true && !(await bancaDisponible())) throw new ErrorAdministracion(409, 'metodo_pago_no_habilitado');
       const cambios = {};
       const anteriores = {};
       for (const [columna, nuevo] of Object.entries(valores)) {

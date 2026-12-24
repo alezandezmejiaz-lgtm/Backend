@@ -2,6 +2,7 @@
 // Nunca registra el token de cotización ni el cuerpo recibido: solo el nombre técnico de un fallo inesperado.
 
 import { crearRecibirComprobante } from '../middlewares/recibirComprobante.js';
+import { enviarComprobante } from './verificacionPagoController.js';
 
 const recibirComprobante = crearRecibirComprobante();
 
@@ -9,7 +10,7 @@ const recibirComprobante = crearRecibirComprobante();
 const tokenDe = (req) => /^Bearer ([A-Za-z0-9._-]{20,2000})$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
 
 // Crea los manejadores de E1 con la sesión de Usuario y el servicio de pedidos inyectados.
-export function crearPedidoController({ sesion, pedidos, cancelacion }) {
+export function crearPedidoController({ sesion, pedidos, cancelacion, comprobantes }) {
   // Responde errores esperados con su código, detalle y espera sugerida; los demás, sin detalles. Nunca se almacena en caché.
   const responderError = (res, error) => {
     // Un error esperado trae estado y código; cualquier otro se responde como indisponibilidad genérica.
@@ -56,6 +57,9 @@ export function crearPedidoController({ sesion, pedidos, cancelacion }) {
       }
     },
     leerMultipart: (req, res, next) => recibirComprobante(req, res, (error) => (error ? responderError(res, error) : next())),
+    ...(comprobantes === undefined ? {} : {
+      comprobante: manejar(async (req, res) => enviarComprobante(res, await comprobantes.comprobanteDelTitular(res.locals.usuario.id_usuario, req.params.id)))
+    }),
     ...(cancelacion === undefined ? {} : {
       cancelarPropio: manejar(async (req, res) => {
         const resultado = await cancelacion.cancelar(res.locals.usuario.id_usuario, req.params.id, req.body);

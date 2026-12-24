@@ -71,6 +71,9 @@ import { crearReportesService } from '../services/reportesService.js';
 import { crearDatosBancariosService } from '../services/datosBancariosService.js';
 import { crearPagoController } from '../controllers/pagoController.js';
 import { registrarRutasPago } from '../routes/pagoRoutes.js';
+import { crearVerificacionPagosService } from '../services/verificacionPagosService.js';
+import { crearVerificacionPagoController } from '../controllers/verificacionPagoController.js';
+import { registrarRutasVerificacionPago } from '../routes/verificacionPagoRoutes.js';
 import { crearCoberturaValidacionService } from '../services/coberturaValidacionService.js';
 import { crearCoberturaController } from '../controllers/coberturaController.js';
 import { registrarRutasCobertura } from '../routes/coberturaRoutes.js';
@@ -163,10 +166,12 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const limitadorReautenticacionAdmin = repositorios.cuentasAdmin === undefined && repositorios.restablecimiento === undefined ? undefined : crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 5, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   const servicioCuentasAdmin = repositorios.cuentasAdmin === undefined ? undefined : crearCuentasAdminService({ repositorio: repositorios.cuentasAdmin, autorizarPermisos: sesion.autorizarPermisos, identidadRepository: repositorios.identidades, verificarContrasena, generarHash, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t), limitadorReautenticacion: limitadorReautenticacionAdmin });
   const servicioDirecciones = repositorios.direcciones === undefined ? undefined : crearDireccionesService({ repositorio: repositorios.direcciones, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
-  const servicioConfiguracion = repositorios.configuracion === undefined ? undefined : crearConfiguracionService({ repositorio: repositorios.configuracion, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
+  const servicioDatosBancarios = typeof repositorios.configuracion?.leerDatosBancarios === 'function' ? crearDatosBancariosService({ repositorio: repositorios.configuracion }) : undefined;
+  const servicioConfiguracion = repositorios.configuracion === undefined ? undefined : crearConfiguracionService({ repositorio: repositorios.configuracion, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t), ...(pedidos?.comprobantes !== undefined && servicioDatosBancarios !== undefined ? { bancaMovil: { almacen: pedidos.comprobantes, datosBancarios: servicioDatosBancarios } } : {}) });
+  const repositorioPedidosPagos = pedidosAdmin?.repositorio ?? pedidos?.repositorio;
+  const servicioVerificacionPagos = repositorios.verificacionPagos === undefined || repositorioPedidosPagos === undefined ? undefined : crearVerificacionPagosService({ repositorio: repositorios.verificacionPagos, repositorioPedidos: repositorioPedidosPagos, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, ahoraSegundos: pedidosAdmin?.ahoraSegundos ?? pedidos?.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)), datosBancarios: servicioDatosBancarios, comprobantes: pedidos?.comprobantes, notificarPush: pedidosAdmin?.notificarPush ?? pedidos?.notificarPush, maximoIntentos: pedidosAdmin?.maximoIntentos ?? pedidos?.maximoIntentos, esperar: pedidosAdmin?.esperar ?? pedidos?.esperar });
   const servicioClientes = repositorios.clientes === undefined ? undefined : crearClientesService({ repositorio: repositorios.clientes, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   const servicioReportes = repositorios.reportes === undefined ? undefined : crearReportesService({ repositorio: repositorios.reportes, autorizarPermisos: sesion.autorizarPermisos });
-  const servicioDatosBancarios = typeof repositorios.configuracion?.leerDatosBancarios === 'function' ? crearDatosBancariosService({ repositorio: repositorios.configuracion }) : undefined;
   const servicioInventario = repositorios.inventario === undefined ? undefined : crearInventarioService({ repositorio: repositorios.inventario, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   // TSK-118: servicio de recuperacion asistida; solo existe con los repositorios inyectados, y sin el no cambia el comportamiento actual.
   const servicioRestablecimiento = repositorios.restablecimiento === undefined ? undefined : (() => {
@@ -223,7 +228,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   // TSK-091: /api/pedidos tambien se publica si se registran las consultas E2/E3 de la app (GET); /api/admin/* no lleva CORS (AdminWeb usa mismo origen por proxy).
   const rutasConCors = [...(cotizaciones !== undefined ? ['/api/cotizaciones'] : []), ...(coberturaValidacion !== undefined ? ['/api/cobertura'] : []), ...(repositorios.configuracion !== undefined ? ['/api/negocio'] : []), ...(servicioDatosBancarios !== undefined ? ['/api/pagos'] : []), ...(pedidos !== undefined || pedidosConsulta !== undefined ? ['/api/pedidos'] : [])];
   // Metodos permitidos en /api/pedidos segun lo que realmente se registra: GET (consultas) y POST (registro).
-  const metodosPedidos = [pedidosConsulta !== undefined ? 'GET' : null, pedidos !== undefined ? 'POST' : null].filter(Boolean).join(',');
+  const metodosPedidos = [pedidosConsulta !== undefined || servicioVerificacionPagos !== undefined ? 'GET' : null, pedidos !== undefined ? 'POST' : null].filter(Boolean).join(',');
   // Solo se instala el manejador si hay alguna ruta registrada.
   if (rutasConCors.length > 0) {
     // Aplica a esas rutas antes del limite de volumen, para que la app pueda leer tambien el rechazo 429.
@@ -286,6 +291,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin, inventario: servicioInventario, configuracion: servicioConfiguracion, clientes: servicioClientes, reportes: servicioReportes }) });
   // Rutas de registro y sesion de Usuario; TSK-118: incluye el canje publico del codigo si hay servicio de restablecimiento.
   registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento, perfilUsuario: servicioPerfilUsuario, direcciones: servicioDirecciones }) });
+  if (servicioVerificacionPagos !== undefined) registrarRutasVerificacionPago({ app, express, controlador: crearVerificacionPagoController({ sesion, verificacion: servicioVerificacionPagos }) });
   if (servicioDatosBancarios !== undefined) registrarRutasPago({ app, controlador: crearPagoController({ sesion: sesionUsuario, datosBancarios: servicioDatosBancarios }) });
   if (coberturaValidacion !== undefined) registrarRutasCobertura({ app, express, controlador: crearCoberturaController({ validacion: crearCoberturaValidacionService({ cobertura }) }) });
   // TSK-086 (E17): registra POST /api/cotizaciones solo si se entrego la composicion de cotizaciones.
@@ -336,7 +342,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     });
     // Registra la ruta con el controlador y la sesion de Usuario ya compuesta.
     const cancelacionUsuario = pedidos.cancelacionUsuario === true ? crearCancelacionUsuarioService({ repositorio: pedidos.repositorio, enTransaccion, ahoraSegundos: pedidos.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)), maximoIntentos: pedidos.maximoIntentos, esperar: pedidos.esperar }) : undefined;
-    registrarRutasPedido({ app, express, controlador: crearPedidoController({ sesion: sesionUsuario, pedidos: pedidoService, cancelacion: cancelacionUsuario }) });
+    registrarRutasPedido({ app, express, controlador: crearPedidoController({ sesion: sesionUsuario, pedidos: pedidoService, cancelacion: cancelacionUsuario, comprobantes: servicioVerificacionPagos }) });
   }
   // TSK-088 (E8): registra POST /api/admin/pedidos/:id/confirmacion solo si se entrego la composicion de confirmacion.
   // Sin CORS a proposito: como las demas rutas /api/admin/*, AdminWeb la llama con ruta relativa y el proxy de desarrollo (proxy.conf.json: /api/admin → 127.0.0.1:3001) la hace mismo origen.

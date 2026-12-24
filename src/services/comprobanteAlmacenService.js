@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, open, stat, unlink } from 'node:fs/promises';
+import { access, lstat, open, readFile, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 export const MAXIMO_BYTES_COMPROBANTE = 5 * 1024 * 1024;
@@ -84,7 +84,20 @@ export function crearAlmacenComprobantes({ directorio, generarBytes = randomByte
     }
   }
 
-  return Object.freeze({ disponible, guardar, descartarPreparado });
+  async function leer(referencia) {
+    if (typeof referencia !== 'string' || !NOMBRE_ARCHIVO.test(referencia)) return null;
+    const ruta = path.join(base, referencia);
+    if (path.dirname(ruta) !== base) return null;
+    try {
+      const informacion = await lstat(ruta);
+      if (!informacion.isFile() || informacion.size === 0 || informacion.size > MAXIMO_BYTES_COMPROBANTE) return null;
+      return await readFile(ruta);
+    } catch {
+      return null;
+    }
+  }
+
+  return Object.freeze({ disponible, guardar, descartarPreparado, leer });
 }
 
 export function crearAlmacenDesdeEntorno(entorno = process.env) {

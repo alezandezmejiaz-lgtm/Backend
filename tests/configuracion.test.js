@@ -281,3 +281,49 @@ test('servicio y repositorio: dependencias incompletas, lectura con lock, column
     await assert.rejects(falla.leerConfiguracion(), (e) => e instanceof ErrorConfiguracionRepository && e.codigo === codigo);
   }
 });
+
+function servicioConBanca({ filas, banca }) {
+  const almacen = crearAlmacenConfiguracion({ cuentas: [], permisos: [], rolPermisos: [], auditorias: [], filas });
+  const servicio = crearConfiguracionService({ repositorio: almacen.repositorio, autorizarPermisos: async () => [], enTransaccion: almacen.enTransaccion, crearAuditoria: almacen.crearAuditoria, ...(banca === undefined ? {} : { bancaMovil: banca }) });
+  return { servicio, almacen, filas };
+}
+const bancaDisponible = ({ almacenOk = true, datos = async () => ({ banco: 'B' }) } = {}) => ({ almacen: { disponible: async () => almacenOk }, datosBancarios: { leer: datos } });
+const sinBanca = () => [{ ...filaBase(), metodos_pago_json: { efectivo: true, banca_movil: false } }];
+
+test('habilitación de la banca móvil: PATCH la activa solo con datos bancarios interpretables y almacén disponible; de lo contrario sigue 409 metodo_pago_no_habilitado', async () => {
+  const activar = { metodos_pago: { efectivo: true, banca_movil: true } };
+  const habilitada = servicioConBanca({ filas: sinBanca(), banca: bancaDisponible() });
+  const ok = await habilitada.servicio.actualizar({ id_usuario: '1' }, activar);
+  assert.deepEqual([ok.cambio, ok.configuracion.metodos_pago, habilitada.filas[0].metodos_pago_json], [true, { efectivo: true, banca_movil: true }, { efectivo: true, banca_movil: true }]);
+  const casos = [
+    ['sin composición de banca móvil', undefined],
+    ['almacén no disponible', bancaDisponible({ almacenOk: false })],
+    ['sin datos bancarios', bancaDisponible({ datos: async () => { throw Object.assign(new Error('x'), { estado: 404, codigo: 'no_encontrado' }); } })],
+    ['datos bancarios no interpretables', bancaDisponible({ datos: async () => { throw Object.assign(new Error('x'), { estado: 503, codigo: 'no_disponible' }); } })],
+    ['fallo del almacén', { almacen: { disponible: async () => { throw new Error('disco'); } }, datosBancarios: { leer: async () => ({}) } }]
+  ];
+  for (const [nombre, banca] of casos) {
+    const { servicio, filas, almacen } = servicioConBanca({ filas: sinBanca(), banca });
+    await assert.rejects(servicio.actualizar({ id_usuario: '1' }, activar), { estado: 409, codigo: 'metodo_pago_no_habilitado' }, nombre);
+    assert.deepEqual([filas[0].metodos_pago_json, almacen.contadores.escrituras], [{ efectivo: true, banca_movil: false }, 0], nombre);
+  }
+  const retira = servicioConBanca({ filas: [filaBase()], banca: bancaDisponible({ almacenOk: false }) });
+  assert.equal((await retira.servicio.actualizar({ id_usuario: '1' }, { metodos_pago: { efectivo: true, banca_movil: false } })).configuracion.metodos_pago.banca_movil, false);
+});
+
+test('proyección pública: banca_movil es true solo si la bandera está activa y además hay datos bancarios interpretables y almacén disponible; nunca expone datos bancarios', async () => {
+  const activa = [{ ...filaBase(), metodos_pago_json: { efectivo: true, banca_movil: true } }];
+  assert.equal((await servicioConBanca({ filas: activa, banca: bancaDisponible() }).servicio.leerPublica()).metodos_pago.banca_movil, true);
+  assert.equal((await servicioConBanca({ filas: sinBanca(), banca: bancaDisponible() }).servicio.leerPublica()).metodos_pago.banca_movil, false);
+  for (const banca of [undefined, bancaDisponible({ almacenOk: false }), bancaDisponible({ datos: async () => { throw new Error('x'); } })]) assert.equal((await servicioConBanca({ filas: activa, banca }).servicio.leerPublica()).metodos_pago.banca_movil, false);
+  const publica = await servicioConBanca({ filas: activa, banca: bancaDisponible() }).servicio.leerPublica();
+  sinDatosBancarios(JSON.stringify(publica));
+  assert.deepEqual(Object.keys(publica.metodos_pago), ['efectivo', 'banca_movil']);
+});
+
+test('la dependencia bancaMovil de la configuración se valida: sin almacén o sin lectura de datos lanza TypeError', () => {
+  const almacen = crearAlmacenConfiguracion({ cuentas: [], permisos: [], rolPermisos: [], auditorias: [], filas: [] });
+  const base = { repositorio: almacen.repositorio, autorizarPermisos: async () => [], enTransaccion: almacen.enTransaccion, crearAuditoria: almacen.crearAuditoria };
+  assert.doesNotThrow(() => crearConfiguracionService({ ...base, bancaMovil: bancaDisponible() }));
+  for (const bancaMovil of [{}, { almacen: { disponible: async () => true } }, { datosBancarios: { leer: async () => ({}) } }, { almacen: {}, datosBancarios: {} }]) assert.throws(() => crearConfiguracionService({ ...base, bancaMovil }), TypeError);
+});
