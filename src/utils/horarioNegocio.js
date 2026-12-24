@@ -19,7 +19,7 @@ const SEGUNDOS_DIA = 86400;
 // Máximo valor absoluto de segundos que Date puede representar (8.64e15 milisegundos); más allá, new Date produce una fecha inválida y formatToParts lanza.
 const LIMITE_SEGUNDOS_DATE = 8.64e12;
 // Apertura oficial en segundos desde la medianoche: las 00:00.
-const APERTURA_OFICIAL = 0;
+const APERTURA_OFICIAL = 14 * 3600;
 // Cierre oficial en segundos desde la medianoche: las 24:00, es decir, las 00:00 del día siguiente.
 const CIERRE_OFICIAL = SEGUNDOS_DIA;
 // Correspondencia entre el día de la semana abreviado en inglés y el número usado en la configuración (0 = domingo, 1 = lunes … 6 = sábado).
@@ -73,7 +73,7 @@ export function interpretarHorario(valor) {
   // Debe ser un objeto con exactamente las claves zona y dias.
   if (!esObjeto(objeto) || Object.keys(objeto).length !== 2 || objeto.zona !== ZONA_NEGOCIO || !Array.isArray(objeto.dias)) return null;
   // Debe haber entre 1 y 7 días (domingo a sábado), sin más elementos que los días de la semana.
-  if (objeto.dias.length < 1 || objeto.dias.length > 7) return null;
+  if (objeto.dias.length < 1 || objeto.dias.length > 6) return null;
   // Acumula los intervalos por día.
   const intervalos = new Map();
   // Revisa cada día.
@@ -81,7 +81,7 @@ export function interpretarHorario(valor) {
     // Cada día es un objeto con exactamente tres claves.
     if (!esObjeto(dia) || Object.keys(dia).length !== 3) return null;
     // El número de día es un entero de 0 a 6 (0 domingo, 6 sábado), sin repetirse; cualquier otro valor (-1, 7, decimal, texto) invalida toda la configuración.
-    if (!Number.isInteger(dia.dia) || dia.dia < 0 || dia.dia > 6 || intervalos.has(dia.dia)) return null;
+    if (!Number.isInteger(dia.dia) || dia.dia < 1 || dia.dia > 6 || intervalos.has(dia.dia)) return null;
     // Convierte la apertura.
     const abre = aSegundos(dia.abre, false);
     // Convierte el cierre.
@@ -143,7 +143,7 @@ export function estaAbierto(horario, instanteSegundos) {
   // Convierte el día de la semana a número.
   const dia = DIAS[partes.weekday];
   // Un día de la semana no reconocido se trata como cerrado (el domingo, 0, es un día comercial válido).
-  if (dia === undefined) return false;
+  if (dia === undefined || dia === 0) return false;
   // Calcula los segundos transcurridos del día local.
   const segundosDelDia = Number(partes.hour) * 3600 + Number(partes.minute) * 60 + Number(partes.second);
   // Busca el intervalo configurado del día.

@@ -39,7 +39,7 @@ test('Express 5.3.0 y multer 2.5.0 están instalados con esas versiones exactas'
   assert.equal(requerir('multer/package.json').version, '2.5.0');
   const manifiesto = requerir('../package.json');
   assert.equal(manifiesto.dependencies.multer, '2.5.0');
-  assert.equal(manifiesto.devDependencies.express, '5.3.0');
+  assert.deepEqual([manifiesto.dependencies.express, manifiesto.dependencies.sequelize, manifiesto.devDependencies], ['5.3.0', '6.37.8', undefined]);
 });
 
 test('multipart funciona con Express 5: campos de texto y un archivo en memoria con la firma intacta, sin tocar el disco', async (t) => {

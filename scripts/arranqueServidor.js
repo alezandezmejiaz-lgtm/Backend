@@ -74,6 +74,7 @@ import { definirModelosPedido } from '../src/models/pedidoModels.js';
 // Repositorio de pedidos (lectura por codigo y registro transaccional).
 import { crearPedidoRepository } from '../src/repositories/pedidoRepository.js';
 import { definirComprobantePagoModel } from '../src/models/comprobantePagoModel.js';
+import { definirModelos24Tablas } from '../src/models/ampliacion24Models.js';
 import { crearVerificacionPagosRepository } from '../src/repositories/verificacionPagosRepository.js';
 import { crearNotificacionesRepository } from '../src/repositories/notificacionesRepository.js';
 import { crearCatalogoPublicoRepository } from '../src/repositories/catalogoPublicoRepository.js';
@@ -374,6 +375,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   const modelosPedido = definirModelosPedido({ sequelize, DataTypes });
   // Modelo de movimientos, definido una sola vez y compartido por las altas y la confirmacion de pedidos (TSK-088).
   const movimientoModel = definirMovimientoInventarioModel(sequelize, DataTypes);
+  definirModelos24Tablas({ sequelize, DataTypes, productoModel: modelos.productoModel, movimientoModel, usuarioModel: cuentas.usuarioModel });
   // Repositorio de pedidos con los modelos de cuenta, rol, producto, categoria, inventario y movimientos ya definidos; Sequelize aporta el literal y el operador del UPDATE condicionado.
   const pedidoRepository = crearPedidoRepository({ ...modelosPedido, comprobantePagoModel: definirComprobantePagoModel(sequelize, DataTypes), auditoriaModel, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, productoModel: modelos.productoModel, categoriaModel: modelos.categoriaModel, inventarioModel: modelos.inventarioModel, movimientoModel, crearLiteral: Sequelize.literal, operadorMayorOIgual: Op.gte });
   // Repositorio de consulta de pedidos: modelos de pedidos y de cuentas/productos ya definidos; Sequelize aporta los operadores LIKE y OR.

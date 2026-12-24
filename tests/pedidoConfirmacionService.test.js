@@ -403,9 +403,11 @@ test('horario: configuración ausente o inválida responde 409 horario_no_config
   // Domingo a las 15:00 locales (20:00 UTC): con el horario oficial (lunes a domingo, 00:00–24:00) está abierto y confirma.
   const domingoAbierto = montar({ reloj: crearReloj(Date.UTC(2027, 0, 17, 20, 0, 0) / 1000) });
   // Se confirma sin ser idempotente.
-  assert.equal((await domingoAbierto.servicio.confirmar('5', undefined, ADMIN)).idempotente, false);
+  esperarError(await rechazo(domingoAbierto.servicio.confirmar('5', undefined, ADMIN)), 409, 'fuera_de_horario');
+  const sabadoAbierto = montar({ reloj: crearReloj(Date.UTC(2027, 0, 16, 20, 0, 0) / 1000) });
+  assert.equal((await sabadoAbierto.servicio.confirmar('5', undefined, ADMIN)).idempotente, false);
   // Configuración que estrecha el horario al lunes de 08:00 a 20:00: el domingo queda cerrado.
-  const soloLunes = configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 1, abre: '08:00', cierra: '20:00' }] } });
+  const soloLunes = configuracionAbierta({ horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 1, abre: '14:00', cierra: '20:00' }] } });
   // Domingo a las 15:00 locales con esa configuración.
   const domingo = montar({ almacen: crearAlmacenConfirmacion({ configuracion: soloLunes }), reloj: crearReloj(Date.UTC(2027, 0, 17, 20, 0, 0) / 1000) });
   // Se rechaza.

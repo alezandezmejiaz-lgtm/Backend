@@ -51,7 +51,7 @@ test('pedidos y pedido_detalles coinciden con el SQL (columnas, tipos, NULL y EN
   // El código es único.
   assert.equal(tablas.pedidos.atributos.codigo.unique, true);
   // Columnas de pedido_detalles.
-  assert.deepEqual(resumen(tablas.pedido_detalles), { id_detalle_pedido: 'BIGINT', id_pedido: 'BIGINT', id_producto: 'BIGINT', cantidad: 'INT', precio_unitario: 'DECIMAL(12,2)', subtotal: 'DECIMAL(12,2)', created_at: 'DATETIME NULL', updated_at: 'DATETIME NULL' });
+  assert.deepEqual(resumen(tablas.pedido_detalles), { id_detalle_pedido: 'BIGINT', id_pedido: 'BIGINT', id_producto: 'BIGINT', cantidad: 'INT', precio_unitario: 'DECIMAL(12,2)', subtotal: 'DECIMAL(12,2)', costo_unitario: 'DECIMAL(12,2) NULL', iva_tarifa: 'DECIMAL(5,2) NULL', iva_monto: 'DECIMAL(12,2) NULL', created_at: 'DATETIME NULL', updated_at: 'DATETIME NULL' });
 });
 
 // Caso de prueba: pagos e historial coinciden con el SQL, incluidos los ENUM de método y estado.

@@ -28,7 +28,7 @@ export function configuracionAbierta(cambios = {}) {
   // Devuelve objetos nuevos para que ninguna prueba comparta estado.
   return {
     // Horario oficial de domingo (0) a sábado (6), de 00:00 a 24:00, en la zona del negocio.
-    horarios_json: { zona: 'America/Guayaquil', dias: [0, 1, 2, 3, 4, 5, 6].map((numero) => dia(numero, '00:00', '24:00')) },
+    horarios_json: { zona: 'America/Guayaquil', dias: [1, 2, 3, 4, 5, 6].map((numero) => dia(numero, '14:00', '24:00')) },
     // Retiro habilitado y domicilio no.
     modalidades_json: { retiro: true, domicilio: false },
     // Efectivo habilitado y banca móvil no.

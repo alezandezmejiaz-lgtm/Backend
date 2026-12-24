@@ -57,6 +57,9 @@ export function definirModelosPedido({ sequelize, DataTypes } = {}) { // El obje
     precio_unitario: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
     // Subtotal de la línea.
     subtotal: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    costo_unitario: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
+    iva_tarifa: { type: DataTypes.DECIMAL(5, 2), allowNull: true },
+    iva_monto: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
     // Marca de creación.
     created_at: { type: DataTypes.DATE, allowNull: true },
     // Marca de actualización.

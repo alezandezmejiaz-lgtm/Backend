@@ -23,6 +23,8 @@ export function definirProductoModel(sequelize, DataTypes) {
     imagen_url: { type: DataTypes.STRING(500), allowNull: true },
     // Indicador obligatorio de visibilidad con el mismo valor por defecto del SQL.
     activo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    costo_adquisicion: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
+    procedencia: { type: DataTypes.STRING(100), allowNull: true },
     // Fecha de creación opcional, sin gestión automática.
     created_at: { type: DataTypes.DATE, allowNull: true },
     // Fecha de actualización opcional, sin gestión automática.

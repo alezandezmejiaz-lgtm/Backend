@@ -27,7 +27,7 @@ const filaBase = () => ({
   nombre_comercial: 'Licorería Junín Currinchero',
   direccion: 'Calle ficticia 123',
   telefono: '0990000001',
-  horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 1, abre: '14:00', cierra: '24:00' }, { dia: 0, abre: '00:00', cierra: '24:00' }] },
+  horarios_json: { zona: 'America/Guayaquil', dias: [{ dia: 2, abre: '14:00', cierra: '24:00' }, { dia: 1, abre: '14:00', cierra: '24:00' }] },
   modalidades_json: { retiro: true },
   metodos_pago_json: { efectivo: true, banca_movil: true },
   datos_bancarios_json: { cuenta: CUENTA_FICTICIA },
@@ -95,7 +95,7 @@ test('GET /api/negocio es público y mínimo: sin datos bancarios, banca móvil 
     nombre_comercial: 'Licorería Junín Currinchero',
     direccion: 'Calle ficticia 123',
     telefono: '0990000001',
-    horarios: { zona: 'America/Guayaquil', dias: [{ dia: 0, abre: '00:00', cierra: '24:00' }, { dia: 1, abre: '14:00', cierra: '24:00' }] },
+    horarios: { zona: 'America/Guayaquil', dias: [{ dia: 1, abre: '14:00', cierra: '24:00' }, { dia: 2, abre: '14:00', cierra: '24:00' }] },
     modalidades: { retiro: true, domicilio: true },
     metodos_pago: { efectivo: true, banca_movil: false }
   });
@@ -160,7 +160,7 @@ test('GET administrativo: configuración completa con los datos bancarios redact
 test('PATCH valida con campos cerrados y las mismas reglas del intérprete de pedidos: nada se escribe ni se audita', async (t) => {
   const { pedir, sesionAdmin, filas, auditorias, almacen } = await montar(t);
   const token = await sesionAdmin();
-  const dia = { dia: 2, abre: '08:00', cierra: '20:00' };
+  const dia = { dia: 2, abre: '15:00', cierra: '20:00' };
   const invalidos = [
     undefined, [], 'x', {}, { desconocido: 1 }, { id_configuracion: '2' }, { datos_bancarios: { cuenta: 'x' } }, { datos_bancarios_json: {} }, { horarios_json: {} }, { costo_entrega: '9.00' }, { max_direcciones: 9 },
     { nombre_comercial: '' }, { nombre_comercial: '   ' }, { nombre_comercial: null }, { nombre_comercial: 5 }, { nombre_comercial: 'a'.repeat(151) }, { nombre_comercial: 'a\nb' },
@@ -201,7 +201,7 @@ test('PATCH sin fila de configuración responde 404 y no crea ninguna', async (t
 test('PATCH actualiza solo lo cambiado, audita nombres y valores anteriores y nuevos sin datos bancarios, y la fila sigue siendo interpretable por el pedido', async (t) => {
   const { pedir, sesionAdmin, filas, auditorias, registros } = await montar(t);
   const token = await sesionAdmin();
-  const horarios = { zona: 'America/Guayaquil', dias: [{ dia: 2, abre: '08:00', cierra: '20:00' }] };
+  const horarios = { zona: 'America/Guayaquil', dias: [{ dia: 2, abre: '15:00', cierra: '20:00' }] };
   const r = await pedir('PATCH', '/api/admin/configuracion', { token, cuerpo: { nombre_comercial: 'Licorería Nueva', direccion: null, telefono: '+593 99 000 0002', horarios, modalidades: { retiro: true, domicilio: true }, metodos_pago: { efectivo: true, banca_movil: false }, stock_minimo_default: null } });
   assert.deepEqual([r.estado, r.cuerpo.cambio, r.cabeceras.get('cache-control')], [200, true, 'no-store']);
   assert.deepEqual([r.cuerpo.configuracion.nombre_comercial, r.cuerpo.configuracion.direccion, r.cuerpo.configuracion.telefono, r.cuerpo.configuracion.horarios, r.cuerpo.configuracion.modalidades, r.cuerpo.configuracion.stock_minimo_default, r.cuerpo.configuracion.datos_bancarios], ['Licorería Nueva', null, '+593 99 000 0002', horarios, { retiro: true, domicilio: true }, null, DATOS_REDACTADOS]);
@@ -215,15 +215,15 @@ test('PATCH actualiza solo lo cambiado, audita nombres y valores anteriores y nu
   sinDatosBancarios(JSON.stringify(auditorias), ...registros);
   const negocio = interpretarConfiguracionNegocio(filas[0]);
   assert.notEqual(negocio, null);
-  assert.deepEqual([negocio.modalidades, negocio.metodos, estaAbierto(negocio.horario, Date.UTC(2027, 0, 5, 18, 0, 0) / 1000), estaAbierto(negocio.horario, Date.UTC(2027, 0, 6, 18, 0, 0) / 1000)], [{ retiro: true, domicilio: true }, { efectivo: true, banca_movil: false }, true, false]);
+  assert.deepEqual([negocio.modalidades, negocio.metodos, estaAbierto(negocio.horario, Date.UTC(2027, 0, 5, 21, 0, 0) / 1000), estaAbierto(negocio.horario, Date.UTC(2027, 0, 6, 18, 0, 0) / 1000)], [{ retiro: true, domicilio: true }, { efectivo: true, banca_movil: false }, true, false]);
   const publica = await pedir('GET', '/api/negocio');
-  assert.deepEqual([publica.cuerpo.nombre_comercial, publica.cuerpo.horarios.dias, publica.cuerpo.modalidades], ['Licorería Nueva', [{ dia: 2, abre: '08:00', cierra: '20:00' }], { retiro: true, domicilio: true }]);
+  assert.deepEqual([publica.cuerpo.nombre_comercial, publica.cuerpo.horarios.dias, publica.cuerpo.modalidades], ['Licorería Nueva', [{ dia: 2, abre: '15:00', cierra: '20:00' }], { retiro: true, domicilio: true }]);
 });
 
 test('PATCH sin cambios reales (incluido el mismo JSON con otro orden de claves) responde cambio:false sin escribir ni auditar', async (t) => {
   const { pedir, sesionAdmin, auditorias, almacen, filas } = await montar(t);
   const token = await sesionAdmin();
-  const r = await pedir('PATCH', '/api/admin/configuracion', { token, cuerpo: { nombre_comercial: 'Licorería Junín Currinchero', modalidades: { retiro: true }, horarios: { dias: [{ cierra: '24:00', abre: '00:00', dia: 0 }, { cierra: '24:00', abre: '14:00', dia: 1 }], zona: 'America/Guayaquil' } } });
+  const r = await pedir('PATCH', '/api/admin/configuracion', { token, cuerpo: { nombre_comercial: 'Licorería Junín Currinchero', modalidades: { retiro: true }, horarios: { dias: [{ cierra: '24:00', abre: '14:00', dia: 2 }, { cierra: '24:00', abre: '14:00', dia: 1 }], zona: 'America/Guayaquil' } } });
   assert.deepEqual([r.estado, r.cuerpo.cambio, r.cuerpo.configuracion.nombre_comercial], [200, false, 'Licorería Junín Currinchero']);
   assert.deepEqual([almacen.contadores.escrituras, auditorias.length, filas[0].updated_at], [0, 0, null]);
 });
@@ -326,4 +326,24 @@ test('la dependencia bancaMovil de la configuración se valida: sin almacén o s
   const base = { repositorio: almacen.repositorio, autorizarPermisos: async () => [], enTransaccion: almacen.enTransaccion, crearAuditoria: almacen.crearAuditoria };
   assert.doesNotThrow(() => crearConfiguracionService({ ...base, bancaMovil: bancaDisponible() }));
   for (const bancaMovil of [{}, { almacen: { disponible: async () => true } }, { datosBancarios: { leer: async () => ({}) } }, { almacen: {}, datosBancarios: {} }]) assert.throws(() => crearConfiguracionService({ ...base, bancaMovil }), TypeError);
+});
+
+test('PATCH del horario respeta la ventana oficial: solo lunes a sábado desde las 14:00 hasta las 24:00; el domingo y las aperturas anteriores a las 14:00 dan 400', async (t) => {
+  const { pedir, sesionAdmin, filas, auditorias } = await montar(t);
+  const token = await sesionAdmin();
+  const zona = 'America/Guayaquil';
+  const invalidos = [[{ dia: 0, abre: '14:00', cierra: '24:00' }], [{ dia: 0, abre: '00:00', cierra: '24:00' }], [{ dia: 1, abre: '00:00', cierra: '24:00' }], [{ dia: 6, abre: '13:59', cierra: '24:00' }], [{ dia: 3, abre: '08:00', cierra: '20:00' }], [{ dia: 2, abre: '14:00', cierra: '24:01' }], [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre: '14:00', cierra: '24:00' }))];
+  for (const dias of invalidos) assert.deepEqual(resumen(await pedir('PATCH', '/api/admin/configuracion', { token, cuerpo: { horarios: { zona, dias } } })), error(400, 'entrada_invalida'), JSON.stringify(dias));
+  assert.deepEqual([auditorias.length, filas[0].horarios_json.dias.length], [0, 2]);
+  const validos = [[{ dia: 1, abre: '14:00', cierra: '24:00' }], [1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre: '14:00', cierra: '24:00' })), [{ dia: 6, abre: '18:30', cierra: '23:00' }]];
+  for (const dias of validos) assert.equal((await pedir('PATCH', '/api/admin/configuracion', { token, cuerpo: { horarios: { zona, dias } } })).estado, 200, JSON.stringify(dias));
+  const publica = await pedir('GET', '/api/negocio');
+  assert.deepEqual(publica.cuerpo.horarios.dias, [{ dia: 6, abre: '18:30', cierra: '23:00' }]);
+});
+
+test('GET /api/negocio responde 503 si la configuración guardada abre el domingo o antes de las 14:00 (cierre por defecto)', async (t) => {
+  for (const dias of [[{ dia: 0, abre: '14:00', cierra: '24:00' }], [{ dia: 1, abre: '00:00', cierra: '24:00' }]]) {
+    const { pedir } = await montar(t, { filas: [{ ...filaBase(), horarios_json: { zona: 'America/Guayaquil', dias } }] });
+    assert.deepEqual(resumen(await pedir('GET', '/api/negocio')), error(503, 'no_disponible'));
+  }
 });
