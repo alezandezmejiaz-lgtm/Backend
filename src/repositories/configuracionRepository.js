@@ -55,6 +55,15 @@ export function crearConfiguracionRepository({ configuracionModel } = {}) {
 
   const leerConfiguracion = () => leer({}, 'consulta_fallida');
 
+  async function leerDatosBancarios() {
+    try {
+      const fila = await configuracionModel.findOne({ attributes: ['datos_bancarios_json'], order: [['id_configuracion', 'ASC']], raw: true, logging: false });
+      return fila === null || fila === undefined ? null : { datos: fila.datos_bancarios_json ?? null };
+    } catch (error) {
+      throw new ErrorConfiguracionRepository(clasificar(error, 'consulta_fallida'));
+    }
+  }
+
   async function leerConfiguracionBloqueada(transaction) {
     exigirTransaccion(transaction);
     return leer({ lock: transaction.LOCK?.UPDATE, transaction }, 'consulta_fallida');
@@ -72,5 +81,5 @@ export function crearConfiguracionRepository({ configuracionModel } = {}) {
     }
   }
 
-  return Object.freeze({ leerConfiguracion, leerConfiguracionBloqueada, actualizarConfiguracion });
+  return Object.freeze({ leerConfiguracion, leerConfiguracionBloqueada, actualizarConfiguracion, leerDatosBancarios });
 }

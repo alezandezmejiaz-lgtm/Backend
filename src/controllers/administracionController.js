@@ -17,7 +17,7 @@ const PERMISO_RESTABLECER = 'cuentas.acceso.restablecer';
 // TSK-118: "restablecimiento" es opcional; sin el no se expone la emision del codigo de restablecimiento (OP7).
 export function crearAdministracionController({ sesion, administracion, resolverOrigen = origenDirecto, verificacionEdad, restablecimiento, cuentasAdmin, inventario, configuracion, clientes, reportes }) {
   // Responde errores esperados con su codigo y los demas sin detalles.
-  const responderError = (res, error) => res.status(error?.estado ?? 503).json({ error: error?.codigo && error?.estado ? error.codigo : 'no_disponible' });
+  const responderError = (res, error) => res.status(error?.estado ?? 503).json({ error: error?.codigo && error?.estado ? error.codigo : 'no_disponible', ...(error?.codigo && error?.estado && error.detalle !== undefined ? { detalle: error.detalle } : {}) });
   // Envuelve un manejador asincrono con la respuesta de error.
   const manejar = (trabajo) => async (req, res) => {
     // Ejecuta el trabajo.
@@ -115,7 +115,12 @@ export function crearAdministracionController({ sesion, administracion, resolver
       dashboardReportes: manejar(async (req, res) => res.status(200).json(await reportes.dashboard(res.locals.usuario, req.query))),
       pedidosPorEstadoReportes: manejar(async (req, res) => res.status(200).json(await reportes.pedidosPorEstado(res.locals.usuario, req.query))),
       inventarioReportes: manejar(async (req, res) => res.status(200).json(await reportes.inventario(res.locals.usuario, req.query))),
-      movimientosReportes: manejar(async (req, res) => res.status(200).json(await reportes.movimientos(res.locals.usuario, req.query)))
+      movimientosReportes: manejar(async (req, res) => res.status(200).json(await reportes.movimientos(res.locals.usuario, req.query))),
+      pagosReportes: manejar(async (req, res) => res.status(200).json(await reportes.pagos(res.locals.usuario, req.query))),
+      exportarReporte: manejar(async (req, res) => {
+        const archivo = await reportes.exportar(res.locals.usuario, req.params.reporte, req.query);
+        res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${archivo.nombre}"`, 'Cache-Control': 'no-store' }).status(200).send(archivo.contenido);
+      })
     }),
     ...(clientes === undefined ? {} : {
       listarClientes: manejar(async (req, res) => res.status(200).json(await clientes.listar(res.locals.usuario, req.query))),

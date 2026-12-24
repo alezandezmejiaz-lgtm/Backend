@@ -15,8 +15,8 @@ import { ENTORNO_REVOCACION, leerHashDoble, sinCierresDoble } from './dobles/rev
 const CLAVE = 'clave-ficticia-de-prueba';
 const BASE = '/api/admin/reportes';
 const ENERO = 'desde=2027-01-01&hasta=2027-02-01';
-const RUTAS = [['dashboard', PERMISOS_REPORTES.dashboard], ['pedidos-por-estado', PERMISOS_REPORTES.reportes], ['inventario', PERMISOS_REPORTES.reportes], ['movimientos', PERMISOS_REPORTES.reportes]];
-const TODOS = [...PERMISOS_CARGA, PERMISOS_REPORTES.dashboard, PERMISOS_REPORTES.reportes];
+const RUTAS = [['dashboard', PERMISOS_REPORTES.dashboard], ['pedidos-por-estado', PERMISOS_REPORTES.reportes], ['inventario', PERMISOS_REPORTES.reportes], ['movimientos', PERMISOS_REPORTES.reportes], ['pagos', PERMISOS_REPORTES.reportes]];
+const TODOS = [...PERMISOS_CARGA, PERMISOS_REPORTES.dashboard, PERMISOS_REPORTES.reportes, PERMISOS_REPORTES.exportar];
 
 async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, datos = datosReportes() } = {}) {
   const password_hash = await generarHash(CLAVE);
@@ -43,27 +43,33 @@ async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, da
     return { estado: r.status, cuerpo: texto ? JSON.parse(texto) : null, cabeceras: r.headers };
   };
   const sesion = async (ruta, correo) => (await pedir('POST', ruta, { crudo: JSON.stringify({ correo, contrasena: CLAVE }) }).catch(() => null)) ?? null;
+  const pedirCrudo = async (ruta, token) => {
+    const r = await fetch(`http://127.0.0.1:${servidor.address().port}${ruta}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const bytes = Buffer.from(await r.arrayBuffer());
+    return { estado: r.status, cabeceras: r.headers, bytes, texto: bytes.toString('utf8').replace(/^﻿/, '') };
+  };
   const iniciar = async (ruta, correo) => {
     const r = await fetch(`http://127.0.0.1:${servidor.address().port}${ruta}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ correo, contrasena: CLAVE }) });
     return (await r.json()).token;
   };
-  return { pedir, doble, asignados, cuentas, sesionAdmin: () => iniciar('/api/admin/sesion', 'admin@example.test'), sesionUsuario: () => iniciar('/api/usuarios/sesion', 'usuario@example.test'), sesion };
+  return { pedir, pedirCrudo, doble, asignados, cuentas, sesionAdmin: () => iniciar('/api/admin/sesion', 'admin@example.test'), sesionUsuario: () => iniciar('/api/usuarios/sesion', 'usuario@example.test'), sesion };
 }
 
 const resumen = ({ estado, cuerpo }) => [estado, cuerpo];
 const error = (estado, codigo) => [estado, { error: codigo }];
 const consultas = (doble) => doble.llamadas.length;
 
-test('sin repositorios.reportes las cuatro rutas no existen', async (t) => {
+test('sin repositorios.reportes las cinco rutas y la exportación no existen', async (t) => {
   const { pedir, sesionAdmin } = await montar(t, { conServicio: false });
   const token = await sesionAdmin();
   for (const [ruta] of RUTAS) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}`, { token })), error(404, 'no_encontrado'), ruta);
+  assert.deepEqual(resumen(await pedir('GET', `${BASE}/inventario/exportacion?formato=csv`, { token })), error(404, 'no_encontrado'));
 });
 
 test('solo GET: las operaciones que dependen de decisiones pendientes y los demás métodos no existen', async (t) => {
   const { pedir, sesionAdmin } = await montar(t);
   const token = await sesionAdmin();
-  for (const ruta of ['ventas', 'productos-mas-vendidos', 'ventas/detalle', 'ventas/exportacion', 'inventario/exportacion', 'menor-movimiento']) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}`, { token })), error(404, 'no_encontrado'), ruta);
+  for (const ruta of ['ventas', 'productos-mas-vendidos', 'ventas/detalle', 'ventas/exportacion?formato=csv', 'productos-mas-vendidos/exportacion?formato=csv', 'ventas-detalle/exportacion?formato=csv', 'menor-movimiento']) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}`, { token })), error(404, 'no_encontrado'), ruta);
   for (const metodo of ['POST', 'PUT', 'PATCH', 'DELETE']) for (const [ruta] of RUTAS) assert.equal((await pedir(metodo, `${BASE}/${ruta}`, { token })).estado, 404, `${metodo} ${ruta}`);
 });
 
@@ -163,7 +169,7 @@ test('parámetros inválidos responden 400 entrada_invalida sin eco y sin consul
   const { pedir, sesionAdmin, doble } = await montar(t);
   const token = await sesionAdmin();
   const periodo = ['desde=2027-02-30&hasta=2027-03-01', 'desde=2027-01-01&hasta=2027-01-01', 'desde=2027-02-01&hasta=2027-01-01', 'desde=2027-01-01&hasta=2028-01-03', 'desde=2027-01-01', 'hasta=2027-02-01', 'desde=&hasta=2027-02-01', 'desde=2027-1-1&hasta=2027-02-01', 'desde=2027-01-01T00:00:00Z&hasta=2027-02-01', 'desde=1999-12-31&hasta=2000-01-02', 'desde=2027-01-01&desde=2027-01-02&hasta=2027-02-01', 'desde[a]=1&hasta=2027-02-01', 'desde=2027-01-01&hasta=2027-02-01&agrupar=dia', 'desde=2027-01-01&hasta=2027-02-01&top=5'];
-  for (const consulta of periodo) for (const ruta of ['dashboard', 'pedidos-por-estado', 'movimientos']) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}?${consulta}`, { token })), error(400, 'entrada_invalida'), `${ruta} ${consulta}`);
+  for (const consulta of periodo) for (const ruta of ['dashboard', 'pedidos-por-estado', 'movimientos', 'pagos']) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}?${consulta}`, { token })), error(400, 'entrada_invalida'), `${ruta} ${consulta}`);
   const otros = [['inventario', 'estado=otro'], ['inventario', 'estado=agotado&estado=disponible'], ['inventario', 'producto=abc'], ['inventario', 'producto=01'], ['inventario', "producto=1%20OR%201%3D1"], ['inventario', "estado=x'%3B%20DROP%20TABLE%20inventarios"], ['inventario', 'pagina=0'], ['inventario', 'pagina=100001'], ['inventario', 'limite=0'], ['inventario', 'limite=101'], ['inventario', 'limite=1.5'], ['inventario', `${ENERO}`], ['movimientos', `${ENERO}&tipo=anulado`], ['movimientos', `${ENERO}&producto=-1`], ['movimientos', `${ENERO}&tipo=venta&tipo=salida`], ['movimientos', `${ENERO}&pagina=x`], ['movimientos', `${ENERO}&estado=entrada`], ['pedidos-por-estado', `${ENERO}&estado=pendiente`], ['dashboard', `${ENERO}&pagina=1`]];
   for (const [ruta, consulta] of otros) {
     const r = await pedir('GET', `${BASE}/${ruta}?${consulta}`, { token });
@@ -180,12 +186,12 @@ test('datos mínimos: ninguna respuesta incluye contacto, identificador de usuar
   const token = await sesionAdmin();
   for (const [ruta] of RUTAS) {
     const texto = JSON.stringify((await pedir('GET', `${BASE}/${ruta}?${ruta === 'inventario' ? '' : ENERO}`, { token })).cuerpo);
-    for (const prohibido of ['id_usuario', 'correo', 'telefono', 'direccion', 'observaciones', 'dato interno', 'motivo', 'password']) assert.equal(texto.includes(prohibido), false, `${ruta} ${prohibido}`);
+    for (const prohibido of ['id_usuario', 'correo', 'telefono', 'direccion', 'observaciones', 'dato interno', 'motivo', 'password', 'REF-SECRETA', 'referencia_pago', 'id_verificador']) assert.equal(texto.includes(prohibido), false, `${ruta} ${prohibido}`);
   }
 });
 
 test('un fallo de lectura o de permisos responde 503 no_disponible sin detalles internos', async (t) => {
-  for (const [ruta, operacion] of [['dashboard', 'contarProductos'], ['dashboard', 'listarPedidosRecientes'], ['pedidos-por-estado', 'contarPedidosPorEstado'], ['inventario', 'listarInventario'], ['movimientos', 'listarMovimientos']]) {
+  for (const [ruta, operacion] of [['dashboard', 'contarProductos'], ['dashboard', 'listarPedidosRecientes'], ['pedidos-por-estado', 'contarPedidosPorEstado'], ['inventario', 'listarInventario'], ['movimientos', 'listarMovimientos'], ['pagos', 'contarPagosPorMetodoEstado']]) {
     const { pedir, sesionAdmin } = await montar(t, { fallos: { [operacion]: true } });
     const r = await pedir('GET', `${BASE}/${ruta}?${ruta === 'inventario' ? '' : ENERO}`, { token: await sesionAdmin() });
     assert.deepEqual([...resumen(r), JSON.stringify(r.cuerpo).includes('secreto')], [503, { error: 'no_disponible' }, false], `${ruta} ${operacion}`);
@@ -242,4 +248,119 @@ test('repositorio: consultas con bind, columnas sin datos personales, orden y l�
   const completo = crearReportesRepository({ sequelize: { query: async (sql) => (sql.includes('GROUP BY') ? [{ estado: 'entregado', cantidad: '3' }] : sql.includes('inventarios i') && sql.includes('SUM') ? [{ agotados: '2', bajo_minimo: '1' }] : [{ id_pedido: 9, codigo: 'C', estado: 'entregado', fecha_pedido: new Date('2027-01-02T00:00:00Z'), total: '7.5' }]) } });
   assert.deepEqual((await completo.contarPedidosPorEstado({ inicio, fin })).entregado, 3);
   assert.deepEqual(await completo.contarExistenciasBajas(), { agotados: 2, bajo_minimo: 1 });
+});
+
+test('pagos: agrupa por método y estado con cantidad y suma exacta, ocho combinaciones, período [desde, hasta), fecha de referencia declarada y sin referencias ni usuario', async (t) => {
+  const { pedir, sesionAdmin } = await montar(t);
+  const r = await pedir('GET', `${BASE}/pagos?${ENERO}`, { token: await sesionAdmin() });
+  assert.deepEqual([r.estado, r.cabeceras.get('cache-control'), r.cuerpo.fecha_referencia, r.cuerpo.periodo, r.cuerpo.zona], [200, 'no-store', 'pagos.created_at', { desde: '2027-01-01', hasta: '2027-02-01' }, 'America/Guayaquil']);
+  assert.deepEqual(r.cuerpo.datos.map((d) => [d.metodo, d.estado, d.cantidad, d.monto_total]), [
+    ['efectivo', 'pendiente', 1, '26.00'], ['efectivo', 'en_verificacion', 0, '0.00'], ['efectivo', 'confirmado', 2, '10.60'], ['efectivo', 'rechazado', 0, '0.00'],
+    ['banca_movil', 'pendiente', 0, '0.00'], ['banca_movil', 'en_verificacion', 1, '31.50'], ['banca_movil', 'confirmado', 0, '0.00'], ['banca_movil', 'rechazado', 1, '5.00']
+  ]);
+  assert.deepEqual(r.cuerpo.totales, { cantidad: 5, monto_total: '73.10' });
+  assert.deepEqual(Object.keys(r.cuerpo.datos[0]).sort(), ['cantidad', 'estado', 'metodo', 'monto_total']);
+  const vacio = await pedir('GET', `${BASE}/pagos?desde=2026-02-01&hasta=2026-02-02`, { token: await sesionAdmin() });
+  assert.deepEqual([vacio.estado, vacio.cuerpo.totales, vacio.cuerpo.datos.every((d) => d.cantidad === 0 && d.monto_total === '0.00')], [200, { cantidad: 0, monto_total: '0.00' }, true]);
+  const borde = await pedir('GET', `${BASE}/pagos?desde=2026-12-31&hasta=2027-01-01`, { token: await sesionAdmin() });
+  assert.deepEqual([borde.cuerpo.totales], [{ cantidad: 1, monto_total: '7.00' }]);
+});
+
+test('exportación CSV de pedidos por estado y pagos: UTF-8 con BOM, CRLF, encabezados snake_case, cabeceras seguras y mismos datos del reporte', async (t) => {
+  const { pedirCrudo, sesionAdmin } = await montar(t);
+  const token = await sesionAdmin();
+  const r = await pedirCrudo(`${BASE}/pedidos-por-estado/exportacion?formato=csv&${ENERO}`, token);
+  assert.deepEqual([r.estado, r.cabeceras.get('content-type'), r.cabeceras.get('content-disposition'), r.cabeceras.get('cache-control'), r.cabeceras.get('x-content-type-options')], [200, 'text/csv; charset=utf-8', 'attachment; filename="reporte-pedidos-por-estado-2027-01-01-2027-02-01.csv"', 'no-store', 'nosniff']);
+  assert.deepEqual([...r.bytes.subarray(0, 3)], [0xEF, 0xBB, 0xBF]);
+  assert.equal(r.texto, 'estado,cantidad\r\npendiente,3\r\nconfirmado,1\r\nen_preparacion,1\r\npreparado,1\r\nentregado,2\r\ncancelado,2\r\n');
+  const pagos = await pedirCrudo(`${BASE}/pagos/exportacion?formato=csv&${ENERO}`, token);
+  assert.equal(pagos.cabeceras.get('content-disposition'), 'attachment; filename="reporte-pagos-2027-01-01-2027-02-01.csv"');
+  assert.deepEqual(pagos.texto.split('\r\n').slice(0, 4), ['metodo,estado,cantidad,monto_total', 'efectivo,pendiente,1,26.00', 'efectivo,en_verificacion,0,0.00', 'efectivo,confirmado,2,10.60']);
+  assert.equal(pagos.texto.includes('REF-SECRETA'), false);
+});
+
+test('exportación CSV de inventario y movimientos: columnas del contrato, cantidades con signo sin alterar, nombre de archivo seguro y vacío con solo encabezados', async (t) => {
+  const { pedirCrudo, sesionAdmin } = await montar(t);
+  const token = await sesionAdmin();
+  const inventario = await pedirCrudo(`${BASE}/inventario/exportacion?formato=csv&estado=bajo_minimo`, token);
+  assert.deepEqual(inventario.texto.split('\r\n'), ['id_producto,nombre,activo,stock_actual,stock_minimo,estado', '2,Ron ficticio,true,3,3,bajo_minimo', '3,Licor inactivo,false,1,5,bajo_minimo', '']);
+  assert.match(inventario.cabeceras.get('content-disposition'), /^attachment; filename="reporte-inventario-[0-9]{4}-[0-9]{2}-[0-9]{2}\.csv"$/);
+  const movimientos = await pedirCrudo(`${BASE}/movimientos/exportacion?formato=csv&${ENERO}&producto=1`, token);
+  assert.deepEqual(movimientos.texto.split('\r\n'), ['id_movimiento,id_producto,nombre,tipo,cantidad_cambio,fecha,referencia_tipo,referencia_id', '5,1,Vino ficticio,reversion,2,2027-01-08T15:00:00.000Z,pedido,4', '2,1,Vino ficticio,venta,-2,2027-01-06T15:00:00.000Z,pedido,4', '1,1,Vino ficticio,entrada,10,2027-01-05T15:00:00.000Z,,', '']);
+  for (const prohibido of ['motivo', 'id_usuario']) assert.equal(movimientos.texto.includes(prohibido), false, prohibido);
+  const vacio = await pedirCrudo(`${BASE}/movimientos/exportacion?formato=csv&desde=2026-02-01&hasta=2026-02-02`, token);
+  assert.deepEqual([vacio.estado, vacio.texto], [200, 'id_movimiento,id_producto,nombre,tipo,cantidad_cambio,fecha,referencia_tipo,referencia_id\r\n']);
+});
+
+test('exportación CSV: escapa fórmulas con apóstrofo en textos, comillas, comas y saltos de línea, sin alterar los números', async (t) => {
+  const datos = datosReportes();
+  const nombres = ['=1+1', '+SUMA(A1)', '-2+3', '@cmd', '\tvalor', '\rvalor', 'Ron, añejo', 'Vino "ficticio"', 'línea 1\nlínea 2', '=HYPERLINK("x","y")'];
+  datos.productos = nombres.map((nombre, i) => ({ id_producto: String(i + 1), nombre, activo: true }));
+  datos.inventarios = nombres.map((_, i) => ({ id_producto: String(i + 1), stock_actual: 5, stock_minimo: 1 }));
+  const { pedirCrudo, sesionAdmin } = await montar(t, { datos });
+  const r = await pedirCrudo(`${BASE}/inventario/exportacion?formato=csv`, await sesionAdmin());
+  const filas = r.texto.split('\r\n');
+  assert.deepEqual(filas.slice(1, 7).map((linea) => linea.split(',').slice(0, 2).join(',')), ["1,'=1+1", "2,'+SUMA(A1)", "3,'-2+3", "4,'@cmd", "5,'\tvalor", '6,"\'\rvalor"']);
+  assert.equal(r.texto.includes('"\'\rvalor"'), true);
+  assert.equal(r.texto.includes('"Ron, añejo"'), true);
+  assert.equal(r.texto.includes('"línea 1\nlínea 2"'), true);
+  assert.equal(r.texto.includes('"\'=HYPERLINK(""x"",""y"")"'), true);
+  const lineas = r.texto.split('\r\n');
+  assert.equal(lineas[0], 'id_producto,nombre,activo,stock_actual,stock_minimo,estado');
+  assert.equal(r.texto.includes(',5,1,disponible'), true);
+});
+
+test('exportación CSV: 20 000 filas se entregan y 20 001 responden 422 exportacion_excede_limite con el límite y sin archivo', async (t) => {
+  const datos = datosReportes();
+  const base = new Date('2027-01-15T12:00:00.000Z').getTime();
+  datos.movimientos = Array.from({ length: 20001 }, (_, i) => ({ id_movimiento: String(i + 1), id_producto: '1', tipo: 'entrada', cantidad_cambio: 1, fecha: new Date(base + i * 1000), referencia_tipo: null, referencia_id: null }));
+  const { pedirCrudo, sesionAdmin } = await montar(t, { datos });
+  const token = await sesionAdmin();
+  const exceso = await pedirCrudo(`${BASE}/movimientos/exportacion?formato=csv&${ENERO}`, token);
+  assert.deepEqual([exceso.estado, JSON.parse(exceso.texto), exceso.cabeceras.get('content-disposition'), exceso.cabeceras.get('content-type')], [422, { error: 'exportacion_excede_limite', detalle: { limite: 20000 } }, null, 'application/json; charset=utf-8']);
+  datos.movimientos.pop();
+  const justo = await pedirCrudo(`${BASE}/movimientos/exportacion?formato=csv&${ENERO}`, token);
+  assert.deepEqual([justo.estado, justo.texto.split('\r\n').length], [200, 20002]);
+});
+
+test('exportación CSV: exige reportes.consultar y reportes.exportar, valida antes del permiso y rechaza formatos, parámetros de paginación y reportes no exportables', async (t) => {
+  for (const faltante of [PERMISOS_REPORTES.exportar, PERMISOS_REPORTES.reportes]) {
+    const { pedirCrudo, sesionAdmin, doble } = await montar(t, { permisos: TODOS.filter((p) => p !== faltante) });
+    const token = await sesionAdmin();
+    const r = await pedirCrudo(`${BASE}/pedidos-por-estado/exportacion?formato=csv&${ENERO}`, token);
+    assert.deepEqual([r.estado, JSON.parse(r.texto)], [403, { error: 'sin_permiso' }], faltante);
+    assert.equal((await pedirCrudo(`${BASE}/pedidos-por-estado/exportacion?formato=csv&desde=2027-02-30&hasta=2027-03-01`, token)).estado, 400);
+    assert.equal(consultas(doble), 0);
+  }
+  const { pedirCrudo, sesionAdmin, sesionUsuario, doble } = await montar(t);
+  const token = await sesionAdmin();
+  for (const consulta of ['', 'formato=pdf', 'formato=CSV', 'formato=csv&formato=csv', 'formato=csv&pagina=1', 'formato=csv&limite=5', `formato=csv&${ENERO}&otro=1`, 'formato=csv&desde=2027-01-01', 'formato=csv&estado=bajo_minimo', `formato=csv&${ENERO}&tipo=anulado`]) {
+    const r = await pedirCrudo(`${BASE}/movimientos/exportacion?${consulta}`, token);
+    assert.deepEqual([r.estado, JSON.parse(r.texto)], [400, { error: 'entrada_invalida' }], consulta);
+  }
+  assert.equal((await pedirCrudo(`${BASE}/inventario/exportacion?formato=csv&estado=otro`, token)).estado, 400);
+  assert.equal((await pedirCrudo(`${BASE}/inventario/exportacion?formato=csv&producto=01`, token)).estado, 400);
+  for (const ruta of ['ventas', 'productos-mas-vendidos', 'ventas-detalle', 'dashboard', 'otro']) assert.deepEqual([(await pedirCrudo(`${BASE}/${ruta}/exportacion?formato=csv&${ENERO}`, token)).estado], [404], ruta);
+  assert.equal(consultas(doble), 0);
+  for (const sinSesion of [undefined, 'a'.repeat(40), await sesionUsuario()]) {
+    const r = await pedirCrudo(`${BASE}/pagos/exportacion?formato=csv&${ENERO}`, sinSesion);
+    assert.deepEqual([r.estado, JSON.parse(r.texto)], [401, { error: 'sesion_no_valida' }]);
+  }
+});
+
+test('exportación CSV: un fallo de lectura responde 503 no_disponible sin archivo ni detalles internos', async (t) => {
+  for (const [reporte, operacion] of [['pedidos-por-estado', 'contarPedidosPorEstado'], ['pagos', 'contarPagosPorMetodoEstado'], ['inventario', 'exportarInventario'], ['movimientos', 'exportarMovimientos']]) {
+    const { pedirCrudo, sesionAdmin } = await montar(t, { fallos: { [operacion]: true } });
+    const r = await pedirCrudo(`${BASE}/${reporte}/exportacion?formato=csv&${reporte === 'inventario' ? '' : ENERO}`, await sesionAdmin());
+    assert.deepEqual([r.estado, JSON.parse(r.texto), r.cabeceras.get('content-disposition')], [503, { error: 'no_disponible' }, null], reporte);
+  }
+});
+
+test('utilidades CSV: escape de fórmulas solo en texto, comillas por coma, comilla, CR y LF, nulos vacíos y nombre de archivo seguro', async () => {
+  const { celdaCsv, escaparFormula, generarCsv, nombreArchivoSeguro } = await import('../src/utils/csv.js');
+  assert.deepEqual(['=a', '+a', '-a', '@a', '\ta', '\ra', 'a=', '', 'texto'].map(escaparFormula), ["'=a", "'+a", "'-a", "'@a", "'\ta", "'\ra", 'a=', '', 'texto']);
+  assert.deepEqual([celdaCsv(-5, 'numero'), celdaCsv('-5', 'numero'), celdaCsv('-5'), celdaCsv(null), celdaCsv(undefined), celdaCsv(true, 'numero'), celdaCsv('a,b'), celdaCsv('a"b'), celdaCsv('a\nb'), celdaCsv('=a,b')], ['-5', '-5', "'-5", '', '', 'true', '"a,b"', '"a""b"', '"a\nb"', '"\'=a,b"']);
+  assert.equal(generarCsv([{ clave: 'a', tipo: 'texto' }], []), '\uFEFFa\r\n');
+  assert.equal(nombreArchivoSeguro('reporte', 'Pagos/../x', '2027-01-01'), 'reporte-pagos-..-x-2027-01-01.csv'.replace('..', '--'));
+  assert.equal(/^[a-z0-9-]+\.csv$/.test(nombreArchivoSeguro('reporte', '<script>"\r\n', '2027-01-01')), true);
 });

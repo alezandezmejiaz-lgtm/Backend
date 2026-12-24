@@ -1,6 +1,6 @@
 import { ErrorReportesRepository, ESTADOS_PEDIDO } from '../../src/repositories/reportesRepository.js';
 
-export function crearRepositorioReportes({ pedidos, productos, inventarios, movimientos, fallos = {} }) {
+export function crearRepositorioReportes({ pedidos, productos, inventarios, movimientos, pagos = [], fallos = {} }) {
   const llamadas = [];
   const pasar = (nombre, argumentos) => {
     llamadas.push({ nombre, argumentos });
@@ -15,6 +15,28 @@ export function crearRepositorioReportes({ pedidos, productos, inventarios, movi
       const conteo = Object.fromEntries(ESTADOS_PEDIDO.map((estado) => [estado, 0]));
       for (const p of pedidos) if (p.fecha_pedido >= inicio && p.fecha_pedido < fin) conteo[p.estado] += 1;
       return conteo;
+    },
+    async contarPagosPorMetodoEstado({ inicio, fin }) {
+      pasar('contarPagosPorMetodoEstado', [{ inicio, fin }]);
+      const grupos = new Map();
+      for (const p of pagos) {
+        if (!(p.created_at >= inicio && p.created_at < fin)) continue;
+        const clave = `${p.metodo}|${p.estado}`;
+        const previo = grupos.get(clave) ?? { metodo: p.metodo, estado: p.estado, cantidad: 0, centimos: 0n };
+        previo.cantidad += 1;
+        previo.centimos += BigInt(p.monto.replace('.', ''));
+        grupos.set(clave, previo);
+      }
+      return [...grupos.values()].map((g) => ({ metodo: g.metodo, estado: g.estado, cantidad: g.cantidad, monto: `${g.centimos / 100n}.${String(g.centimos % 100n).padStart(2, '0')}` }));
+    },
+    async exportarInventario({ estado, producto, maximo }) {
+      pasar('exportarInventario', [{ estado, producto, maximo }]);
+      return (await repositorio.listarInventario({ estado, producto, pagina: 1, limite: 100 })).filas.slice(0, maximo).concat([]);
+    },
+    async exportarMovimientos({ inicio, fin, producto, tipo, maximo }) {
+      pasar('exportarMovimientos', [{ inicio, fin, producto, tipo, maximo }]);
+      const filtrados = movimientos.filter((m) => m.fecha >= inicio && m.fecha < fin && (producto === undefined || m.id_producto === producto) && (tipo === undefined || m.tipo === tipo)).sort((a, b) => b.fecha - a.fecha || Number(b.id_movimiento) - Number(a.id_movimiento));
+      return filtrados.slice(0, maximo).map((m) => ({ id_movimiento: m.id_movimiento, id_producto: m.id_producto, nombre: nombreDe(m.id_producto), tipo: m.tipo, cantidad_cambio: m.cantidad_cambio, fecha: m.fecha.toISOString(), referencia_tipo: m.referencia_tipo ?? null, referencia_id: m.referencia_id ?? null }));
     },
     async contarPedidosPendientes() {
       pasar('contarPedidosPendientes', []);
@@ -87,5 +109,15 @@ export function datosReportes() {
     movimiento(6, '1', 'entrada', 1, '2027-01-01T04:59:59.999Z'),
     movimiento(7, '1', 'entrada', 1, '2027-02-01T05:00:00.000Z')
   ];
-  return { pedidos, productos, inventarios, movimientos };
+  const pago = (id, metodo, estado, monto, iso) => ({ id_pago: String(id), metodo, estado, monto, created_at: new Date(iso), referencia: 'REF-SECRETA', id_verificador: '1', id_pedido: '4' });
+  const pagos = [
+    pago(1, 'efectivo', 'pendiente', '26.00', '2027-01-10T15:00:00.000Z'),
+    pago(2, 'efectivo', 'confirmado', '10.50', '2027-01-11T15:00:00.000Z'),
+    pago(3, 'efectivo', 'confirmado', '0.10', '2027-01-12T15:00:00.000Z'),
+    pago(4, 'banca_movil', 'en_verificacion', '31.50', '2027-01-13T15:00:00.000Z'),
+    pago(5, 'banca_movil', 'rechazado', '5.00', '2027-01-14T15:00:00.000Z'),
+    pago(6, 'efectivo', 'confirmado', '7.00', '2027-01-01T04:59:59.000Z'),
+    pago(7, 'banca_movil', 'confirmado', '3.33', '2027-02-01T05:00:00.000Z')
+  ];
+  return { pedidos, productos, inventarios, movimientos, pagos };
 }

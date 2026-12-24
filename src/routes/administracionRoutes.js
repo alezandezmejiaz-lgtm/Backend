@@ -41,6 +41,8 @@ export function registrarRutasAdministracion({ app, express, controlador }) {
     app.get('/api/admin/reportes/pedidos-por-estado', controlador.autenticarAdmin, controlador.pedidosPorEstadoReportes);
     app.get('/api/admin/reportes/inventario', controlador.autenticarAdmin, controlador.inventarioReportes);
     app.get('/api/admin/reportes/movimientos', controlador.autenticarAdmin, controlador.movimientosReportes);
+    app.get('/api/admin/reportes/pagos', controlador.autenticarAdmin, controlador.pagosReportes);
+    app.get('/api/admin/reportes/:reporte/exportacion', controlador.autenticarAdmin, controlador.exportarReporte);
   }
   if (typeof controlador.listarClientes === 'function') {
     app.get('/api/admin/clientes', controlador.autenticarAdmin, controlador.listarClientes);
