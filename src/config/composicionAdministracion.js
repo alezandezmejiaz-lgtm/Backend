@@ -76,6 +76,8 @@ import { crearNotificacionesController } from '../controllers/notificacionesCont
 import { registrarRutasNotificaciones } from '../routes/notificacionesRoutes.js';
 import { crearCatalogoPublicoController } from '../controllers/catalogoPublicoController.js';
 import { registrarRutasCatalogoPublico } from '../routes/catalogoPublicoRoutes.js';
+import { crearAsistentesController } from '../controllers/asistentesController.js';
+import { registrarRutasAsistentes } from '../routes/asistentesRoutes.js';
 import { crearVerificacionPagosService } from '../services/verificacionPagosService.js';
 import { crearVerificacionPagoController } from '../controllers/verificacionPagoController.js';
 import { registrarRutasVerificacionPago } from '../routes/verificacionPagoRoutes.js';
@@ -120,7 +122,7 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 // TSK-118: "repositorios.restablecimiento" es opcional (leerCuentaParaRestablecer, leerUltimaEmision y actualizarPasswordHash); con el se registran OP7 (POST /api/admin/cuentas/:id/codigo-restablecimiento, permiso cuentas.acceso.restablecer) y OP8 (POST /api/usuarios/restablecimiento) y "entorno" debe traer RESTABLECIMIENTO_CLAVE (minimo 32 caracteres Unicode, distinta de las demas claves); sin el repositorio las rutas no existen y la clave no se exige.
 // TSK-118: "restablecimiento" (parametro) es opcional y solo sustituye el reloj (ahoraSegundos) y el generador del nonce en pruebas.
 // TSK-114: "entorno" debe traer REVOCACION_CLAVE (minimo 32 caracteres Unicode); sin ella la composicion falla cerrada. "repositorios.identidades" debe exponer buscarHashPorId y "repositorios.altas" existeSesionCerrada.
-export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, restablecimiento: opcionesRestablecimiento, entorno = process.env }) {
+export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, asistentes, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, restablecimiento: opcionesRestablecimiento, entorno = process.env }) {
   // TSK-112: falla cerrada; sin CONFIAR_CLOUDFLARE='true' el origen es siempre la conexion directa y las cabeceras no se leen.
   const resolverOrigen = crearResolvedorOrigen(leerConfiguracionOrigen(entorno));
   // TSK-114: falla cerrada; sin REVOCACION_CLAVE valida no se compone la aplicacion. La clave solo vive en el calculador de huellas.
@@ -232,7 +234,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   });
   // TSK-086 (E17) y TSK-087 (E1): CORS de cotizaciones y pedidos, solo para las rutas que se registran; mismo origen de Capacitor, solo POST y sin cookies.
   // TSK-091: /api/pedidos tambien se publica si se registran las consultas E2/E3 de la app (GET); /api/admin/* no lleva CORS (AdminWeb usa mismo origen por proxy).
-  const rutasConCors = [...(cotizaciones !== undefined ? ['/api/cotizaciones'] : []), ...(coberturaValidacion !== undefined ? ['/api/cobertura'] : []), ...(repositorios.configuracion !== undefined ? ['/api/negocio'] : []), ...(servicioDatosBancarios !== undefined ? ['/api/pagos'] : []), ...(servicioNotificaciones !== undefined ? ['/api/notificaciones'] : []), ...(catalogoPublico !== undefined ? ['/api/categorias', '/api/productos'] : []), ...(pedidos !== undefined || pedidosConsulta !== undefined ? ['/api/pedidos'] : [])];
+  const rutasConCors = [...(cotizaciones !== undefined ? ['/api/cotizaciones'] : []), ...(coberturaValidacion !== undefined ? ['/api/cobertura'] : []), ...(repositorios.configuracion !== undefined ? ['/api/negocio'] : []), ...(servicioDatosBancarios !== undefined ? ['/api/pagos'] : []), ...(servicioNotificaciones !== undefined ? ['/api/notificaciones'] : []), ...(catalogoPublico !== undefined ? ['/api/categorias', '/api/productos'] : []), ...(asistentes !== undefined ? ['/api/asistentes'] : []), ...(pedidos !== undefined || pedidosConsulta !== undefined ? ['/api/pedidos'] : [])];
   // Metodos permitidos en /api/pedidos segun lo que realmente se registra: GET (consultas) y POST (registro).
   const metodosPedidos = [pedidosConsulta !== undefined || servicioVerificacionPagos !== undefined ? 'GET' : null, pedidos !== undefined ? 'POST' : null].filter(Boolean).join(',');
   // Solo se instala el manejador si hay alguna ruta registrada.
@@ -297,6 +299,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin, inventario: servicioInventario, configuracion: servicioConfiguracion, clientes: servicioClientes, reportes: servicioReportes }) });
   // Rutas de registro y sesion de Usuario; TSK-118: incluye el canje publico del codigo si hay servicio de restablecimiento.
   registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento, perfilUsuario: servicioPerfilUsuario, direcciones: servicioDirecciones }) });
+  if (asistentes !== undefined) registrarRutasAsistentes({ app, express, controlador: crearAsistentesController({ sesionUsuario, sesionAdmin: sesion, asistentes }) });
   if (catalogoPublico !== undefined) registrarRutasCatalogoPublico({ app, controlador: crearCatalogoPublicoController({ catalogo: catalogoPublico }) });
   if (servicioNotificaciones !== undefined) registrarRutasNotificaciones({ app, controlador: crearNotificacionesController({ sesionUsuario, sesionAdmin: sesion, notificaciones: servicioNotificaciones }) });
   if (servicioVerificacionPagos !== undefined) registrarRutasVerificacionPago({ app, express, controlador: crearVerificacionPagoController({ sesion, verificacion: servicioVerificacionPagos }) });

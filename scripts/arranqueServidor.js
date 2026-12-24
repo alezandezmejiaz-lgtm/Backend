@@ -78,6 +78,8 @@ import { crearVerificacionPagosRepository } from '../src/repositories/verificaci
 import { crearNotificacionesRepository } from '../src/repositories/notificacionesRepository.js';
 import { crearCatalogoPublicoRepository } from '../src/repositories/catalogoPublicoRepository.js';
 import { crearCatalogoPublicoService } from '../src/services/catalogoPublicoService.js';
+import { crearAsistentesService, crearProveedoresDeContexto, crearRegistroDeEventos } from '../src/services/asistentesService.js';
+import { crearPedidoConsultaService } from '../src/services/pedidoConsultaService.js';
 import { crearAlmacenDesdeEntorno } from '../src/services/comprobanteAlmacenService.js';
 // TSK-091: repositorio de solo consulta de pedidos (E2, E3, E6 y E7).
 import { crearPedidoConsultaRepository } from '../src/repositories/pedidoConsultaRepository.js';
@@ -408,13 +410,15 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   // Verificador de edad: solo existe si el launcher entrego una fabrica; el launcher real nunca la entrega.
   const verificarEdad = typeof crearVerificadorEdad === 'function' ? crearVerificadorEdad({ usuarioModel: cuentas.usuarioModel }) : undefined;
   const almacenComprobantes = crearAlmacenDesdeEntorno(entorno);
+  const catalogoPublicoServicio = crearCatalogoPublicoService({ catalogoService: baseCatalogoService, repositorio: crearCatalogoPublicoRepository({ sequelize }) });
   // Entrega lo que recibe componerServidorLocal; «verificarEdad» solo aparece cuando existe.
   return {
     // Repositorios del panel y de sesion.
     repositorios,
     // Catalogo publico con existencias.
     catalogoService,
-    catalogoPublico: crearCatalogoPublicoService({ catalogoService: baseCatalogoService, repositorio: crearCatalogoPublicoRepository({ sequelize }) }),
+    catalogoPublico: catalogoPublicoServicio,
+    asistentes: crearAsistentesService({ proveedores: crearProveedoresDeContexto({ catalogoPublico: catalogoPublicoServicio, pedidoConsulta: crearPedidoConsultaService({ repositorio: pedidoConsultaRepository }) }), registrarEvento: crearRegistroDeEventos({ enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) }) }),
     // Transaccion gestionada de Sequelize.
     enTransaccion: (trabajo) => sequelize.transaction(trabajo),
     // Almacen local de fotografias.

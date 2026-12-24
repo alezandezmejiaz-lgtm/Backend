@@ -76,6 +76,7 @@ test('la composición real expone las rutas de edad, restablecimiento y canje si
   const opciones = await construirOpcionesComposicion({ sequelize, entorno: {} });
   assert.deepEqual([opciones.pedidos.cancelacionUsuario, typeof opciones.pedidos.repositorio.leerStockProducto], [true, 'function']);
   assert.equal(funciones(opciones.catalogoPublico, ['listarCategorias', 'listarProductos', 'obtenerProducto']), true);
+  assert.equal(funciones(opciones.asistentes, ['consultar']), true);
   assert.deepEqual([opciones.pedidos.comprobantes, typeof opciones.pedidos.repositorio.crearPagoBancaMovil, typeof opciones.pedidos.repositorio.crearComprobante], [undefined, 'function', 'function']);
   const app = await componerServidorLocal({ express, ...opciones, entorno: entornoCompleto() });
   const servidor = await abrirServidorLocal(app, t);
@@ -110,6 +111,8 @@ test('la composición real expone las rutas de edad, restablecimiento y canje si
   for (const ruta of ['/api/productos?q=', '/api/productos?limite=51', '/api/productos?orden=x', '/api/productos/abc', '/api/categorias?x=1']) assert.deepEqual(await pedir('GET', ruta), [400, { error: 'entrada_invalida' }], ruta);
   for (const ruta of ['/api/categorias', '/api/productos', '/api/productos?q=vino&orden=precio_asc', '/api/productos/1']) assert.deepEqual(await pedir('GET', ruta), [503, { error: 'no_disponible' }], ruta);
   assert.deepEqual((await pedir('GET', '/api/demo/catalogo'))[0], 503);
+  for (const asistente of ['aac-001', 'aac-002', 'aac-003', 'aac-009']) assert.deepEqual(await pedir('POST', `/api/asistentes/${asistente}/consultas`, { mensaje: 'precio del vino' }), [401, { error: 'sesion_no_valida' }], asistente);
+  assert.deepEqual((await pedir('GET', '/api/asistentes/aac-001/consultas'))[0], 404);
   for (const [metodo, ruta, cuerpo] of [['GET', '/api/admin/pagos/verificacion'], ['GET', '/api/admin/pagos/5'], ['GET', '/api/admin/pagos/5/comprobante'], ['POST', '/api/admin/pagos/5/aprobacion', { ingreso_verificado: true }], ['POST', '/api/admin/pagos/5/rechazo', { motivo: 'x' }], ['GET', '/api/pedidos/5/comprobante']]) assert.deepEqual(await pedir(metodo, ruta, cuerpo), [401, { error: 'sesion_no_valida' }], `${metodo} ${ruta}`);
   assert.deepEqual(await pedir('POST', '/api/admin/inventario/perdidas', { producto: '1' }), [401, { error: 'sesion_no_valida' }]);
   for (const [metodo, ruta] of [['GET', '/api/notificaciones'], ['POST', '/api/notificaciones/lectura'], ['POST', '/api/notificaciones/5/lectura'], ['GET', '/api/admin/notificaciones'], ['POST', '/api/admin/notificaciones/lectura'], ['POST', '/api/admin/notificaciones/5/lectura']]) assert.deepEqual(await pedir(metodo, ruta), [401, { error: 'sesion_no_valida' }], `${metodo} ${ruta}`);
