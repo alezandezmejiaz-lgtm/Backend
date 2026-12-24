@@ -98,6 +98,7 @@ test('la composición real expone las rutas de edad, restablecimiento y canje si
   for (const ruta of ['dashboard', 'pedidos-por-estado', 'inventario', 'movimientos', 'pagos', 'inventario/exportacion?formato=csv', 'pagos/exportacion?formato=csv']) assert.deepEqual(await pedir('GET', `/api/admin/reportes/${ruta}`), [401, { error: 'sesion_no_valida' }], ruta);
   for (const ruta of ['ventas', 'productos-mas-vendidos', 'ventas/detalle']) assert.deepEqual(await pedir('GET', `/api/admin/reportes/${ruta}`), [404, { error: 'no_encontrado' }], ruta);
   assert.deepEqual(await pedir('GET', '/api/pagos/banca-movil/datos'), [401, { error: 'sesion_no_valida' }]);
+  assert.deepEqual(await pedir('POST', '/api/admin/inventario/perdidas', { producto: '1' }), [401, { error: 'sesion_no_valida' }]);
   assert.deepEqual(await pedir('POST', '/api/admin/cuentas/2/otra-ruta'), [404, { error: 'no_encontrado' }]);
   assert.deepEqual(await pedir('GET', '/api/usuarios/perfil'), [401, { error: 'sesion_no_valida' }]);
 });

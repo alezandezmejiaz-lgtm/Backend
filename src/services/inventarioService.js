@@ -7,8 +7,14 @@ export const PERMISOS_INVENTARIO = Object.freeze({
   entrada: 'inventario.entrada',
   salida: 'inventario.salida',
   ajustar: 'inventario.ajustar',
-  minimo: 'inventario.minimo'
+  minimo: 'inventario.minimo',
+  perdidas: 'inventario.perdidas'
 });
+
+export const CAUSAS_PERDIDA = Object.freeze(['danado', 'roto', 'caducado']);
+const MAXIMO_OBSERVACION = 200;
+const ACCION_PERDIDA = 'registrar_perdida';
+const REFERENCIA_PERDIDA = 'perdida';
 
 const MAXIMO_OPERACION = 1000000;
 const MAXIMO_INT = 2147483647;
@@ -153,6 +159,40 @@ export function crearInventarioService({ repositorio, autorizarPermisos, enTrans
     });
   }
 
+  async function registrarPerdida(actor, entrada, claveIdempotencia) {
+    const cuerpo = leerCuerpo(entrada, ['id_producto', 'causa', 'cantidad'], ['observacion']);
+    if (cuerpo === null || !esIdentificadorValido(cuerpo.id_producto) || !CAUSAS_PERDIDA.includes(cuerpo.causa) || !enteroEnRango(cuerpo.cantidad, 1, MAXIMO_OPERACION)) throw invalida();
+    if (cuerpo.observacion !== undefined && !(typeof cuerpo.observacion === 'string' && cuerpo.observacion.isWellFormed() && !CONTROL.test(cuerpo.observacion) && cuerpo.observacion.trim() !== '' && Array.from(cuerpo.observacion).length <= MAXIMO_OBSERVACION)) throw invalida();
+    if (claveIdempotencia !== undefined && !(typeof claveIdempotencia === 'string' && FORMATO_CLAVE.test(claveIdempotencia))) throw invalida();
+    await autorizarPermisos(actor, [PERMISOS_INVENTARIO.perdidas]);
+    const { id_producto: idProducto, causa, cantidad, observacion } = cuerpo;
+    const claveHuella = claveIdempotencia === undefined ? undefined : huella(claveIdempotencia);
+    const cuerpoHuella = huella(JSON.stringify([idProducto, 'perdida', causa, cantidad, observacion ?? null]));
+    return transaccionar(async (t) => {
+      const inventario = await repositorio.bloquearInventario(idProducto, t);
+      if (inventario === null) throw noEncontrado();
+      if (claveHuella !== undefined) {
+        const previo = await repositorio.buscarPorClave({ idUsuario: actor.id_usuario, accion: ACCION_PERDIDA, huella: claveHuella }, t);
+        if (previo !== null) {
+          if (previo.cuerpo_huella !== cuerpoHuella) throw new ErrorAdministracion(409, 'clave_idempotencia_reutilizada');
+          if (![previo.cantidad_cambio, previo.stock_anterior, previo.stock_nuevo].every(Number.isSafeInteger) || !esIdentificadorValido(previo.id_movimiento)) throw new TypeError('Auditoría inconsistente.');
+          return { id_movimiento: previo.id_movimiento, id_producto: idProducto, tipo: 'salida', causa, cantidad, cantidad_cambio: previo.cantidad_cambio, stock_anterior: previo.stock_anterior, stock_actual: previo.stock_nuevo, stock_minimo: inventario.stock_minimo, estado: estadoDe(previo.stock_nuevo, inventario.stock_minimo), repetida: true };
+        }
+      }
+      const cambio = -cantidad;
+      const nuevo = inventario.stock_actual + cambio;
+      if (nuevo < 0) throw new ErrorAdministracion(409, 'stock_insuficiente');
+      const fecha = ahora();
+      if ((await repositorio.actualizarStock({ idProducto, cambio, fecha }, t)) !== 1) throw new ErrorAdministracion(409, 'stock_insuficiente');
+      const { id_movimiento } = await repositorio.crearMovimiento({ id_producto: idProducto, id_usuario: actor.id_usuario, tipo: 'salida', cantidad_cambio: cambio, motivo: `perdida:${causa}`, referencia_tipo: REFERENCIA_PERDIDA, referencia_id: null, fecha }, t);
+      const detalle = { resultado: 'exito', id_movimiento, id_producto: idProducto, causa, cantidad, cantidad_cambio: cambio, stock_anterior: inventario.stock_actual, stock_nuevo: nuevo };
+      if (observacion !== undefined) detalle.observacion = observacion;
+      if (claveHuella !== undefined) Object.assign(detalle, { clave_huella: claveHuella, cuerpo_huella: cuerpoHuella });
+      await auditoria(actor, ACCION_PERDIDA, idProducto, detalle, fecha, t);
+      return { id_movimiento, id_producto: idProducto, tipo: 'salida', causa, cantidad, cantidad_cambio: cambio, stock_anterior: inventario.stock_actual, stock_actual: nuevo, stock_minimo: inventario.stock_minimo, estado: estadoDe(nuevo, inventario.stock_minimo), repetida: false };
+    });
+  }
+
   async function definirMinimo(actor, idProducto, entrada) {
     identificadorOInvalido(idProducto);
     const cuerpo = leerCuerpo(entrada, ['stock_minimo']);
@@ -178,6 +218,7 @@ export function crearInventarioService({ repositorio, autorizarPermisos, enTrans
     registrarEntrada: (actor, idProducto, entrada) => registrarMovimiento(actor, idProducto, entrada, 'entrada'),
     registrarSalida: (actor, idProducto, entrada) => registrarMovimiento(actor, idProducto, entrada, 'salida'),
     registrarAjuste: (actor, idProducto, entrada) => registrarMovimiento(actor, idProducto, entrada, 'ajuste'),
+    registrarPerdida,
     definirMinimo
   });
 }

@@ -145,6 +145,7 @@ export function crearAdministracionController({ sesion, administracion, resolver
       registrarEntradaInventario: manejar(async (req, res) => { const r = await inventario.registrarEntrada(res.locals.usuario, req.params.id_producto, req.body); res.status(r.repetida ? 200 : 201).json(r); }),
       registrarSalidaInventario: manejar(async (req, res) => { const r = await inventario.registrarSalida(res.locals.usuario, req.params.id_producto, req.body); res.status(r.repetida ? 200 : 201).json(r); }),
       registrarAjusteInventario: manejar(async (req, res) => { const r = await inventario.registrarAjuste(res.locals.usuario, req.params.id_producto, req.body); res.status(r.repetida ? 200 : 201).json(r); }),
+      registrarPerdidaInventario: manejar(async (req, res) => { const r = await inventario.registrarPerdida(res.locals.usuario, req.body, req.get('Idempotency-Key')); res.status(r.repetida ? 200 : 201).json(r); }),
       definirMinimoInventario: manejar(async (req, res) => res.status(200).json(await inventario.definirMinimo(res.locals.usuario, req.params.id_producto, req.body)))
     }),
     ...(cuentasAdmin === undefined ? {} : {
