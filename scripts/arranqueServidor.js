@@ -73,6 +73,8 @@ import { leerConfiguracionCotizacion } from '../src/config/cotizacionConfiguraci
 import { definirModelosPedido } from '../src/models/pedidoModels.js';
 // Repositorio de pedidos (lectura por codigo y registro transaccional).
 import { crearPedidoRepository } from '../src/repositories/pedidoRepository.js';
+import { definirComprobantePagoModel } from '../src/models/comprobantePagoModel.js';
+import { crearAlmacenDesdeEntorno } from '../src/services/comprobanteAlmacenService.js';
 // TSK-091: repositorio de solo consulta de pedidos (E2, E3, E6 y E7).
 import { crearPedidoConsultaRepository } from '../src/repositories/pedidoConsultaRepository.js';
 // Escritura sincrona del registro de arranque.
@@ -366,7 +368,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   // Modelo de movimientos, definido una sola vez y compartido por las altas y la confirmacion de pedidos (TSK-088).
   const movimientoModel = definirMovimientoInventarioModel(sequelize, DataTypes);
   // Repositorio de pedidos con los modelos de cuenta, rol, producto, categoria, inventario y movimientos ya definidos; Sequelize aporta el literal y el operador del UPDATE condicionado.
-  const pedidoRepository = crearPedidoRepository({ ...modelosPedido, auditoriaModel, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, productoModel: modelos.productoModel, categoriaModel: modelos.categoriaModel, inventarioModel: modelos.inventarioModel, movimientoModel, crearLiteral: Sequelize.literal, operadorMayorOIgual: Op.gte });
+  const pedidoRepository = crearPedidoRepository({ ...modelosPedido, comprobantePagoModel: definirComprobantePagoModel(sequelize, DataTypes), auditoriaModel, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, productoModel: modelos.productoModel, categoriaModel: modelos.categoriaModel, inventarioModel: modelos.inventarioModel, movimientoModel, crearLiteral: Sequelize.literal, operadorMayorOIgual: Op.gte });
   // Repositorio de consulta de pedidos: modelos de pedidos y de cuentas/productos ya definidos; Sequelize aporta los operadores LIKE y OR.
   const pedidoConsultaRepository = crearPedidoConsultaRepository({ pedidoModel: modelosPedido.pedidoModel, pedidoDetalleModel: modelosPedido.pedidoDetalleModel, pagoModel: modelosPedido.pagoModel, historialEstadoPedidoModel: modelosPedido.historialEstadoPedidoModel, usuarioModel: cuentas.usuarioModel, productoModel: modelos.productoModel, operadores: { like: Op.like, or: Op.or, gte: Op.gte, lt: Op.lt } });
   // Agrupa los repositorios que usa el panel.
@@ -398,6 +400,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   const direccionRepository = crearDireccionRepository({ sequelize });
   // Verificador de edad: solo existe si el launcher entrego una fabrica; el launcher real nunca la entrega.
   const verificarEdad = typeof crearVerificadorEdad === 'function' ? crearVerificadorEdad({ usuarioModel: cuentas.usuarioModel }) : undefined;
+  const almacenComprobantes = crearAlmacenDesdeEntorno(entorno);
   // Entrega lo que recibe componerServidorLocal; «verificarEdad» solo aparece cuando existe.
   return {
     // Repositorios del panel y de sesion.
@@ -411,7 +414,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     // Cotizaciones (E17).
     cotizaciones: { configuracion: configuracionCotizacion, leerProductosPorIds: catalogoRepository.buscarProductosActivosPorIds, leerExistenciasPorIds: existenciasRepository.leerPorProductos, leerDireccion: direccionRepository.leerCoordenadas },
     // Registro de pedidos (E1): sin verificarEdad ni push salvo que el launcher aislado lo entregue.
-    pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository, cancelacionUsuario: true, leerDireccion: direccionRepository.leerCoordenadas, ...(verificarEdad ? { verificarEdad } : {}) },
+    pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository, cancelacionUsuario: true, leerDireccion: direccionRepository.leerCoordenadas, ...(almacenComprobantes ? { comprobantes: almacenComprobantes } : {}), ...(verificarEdad ? { verificarEdad } : {}) },
     // Confirmacion de pedidos (E8): igual que E1 respecto de la edad.
     pedidosAdmin: { repositorio: pedidoRepository, repositorioPagos: crearPedidoGestionRepository({ pagoModel: modelosPedido.pagoModel }), ...(verificarEdad ? { verificarEdad } : {}) },
     // Consultas de pedidos (E2, E3, E6 y E7).

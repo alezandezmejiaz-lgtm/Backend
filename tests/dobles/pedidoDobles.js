@@ -64,7 +64,7 @@ export const errorMysql = (errno) => Object.assign(new Error('fallo ficticio'), 
 // Crea el almacén transaccional y el repositorio doble que opera sobre él.
 export function crearAlmacen({ productos = new Map([['1', true], ['2', true]]), telefono = TELEFONO_VALIDO, configuracion = configuracionAbierta(), administradores = ['10', '11'], fallos = {}, ganchos = {}, fallosCierre = [] } = {}) {
   // Estado confirmado: solo lo que sobrevive a un COMMIT.
-  const confirmado = { pedidos: [], detalles: [], pagos: [], historial: [], auditorias: [], notificaciones: [] };
+  const confirmado = { pedidos: [], detalles: [], pagos: [], comprobantes: [], historial: [], auditorias: [], notificaciones: [] };
   // Estado provisional de la transacción abierta.
   let provisional = null;
   // Bitácora ordenada de eventos de transacción y de push.
@@ -150,6 +150,19 @@ export function crearAlmacen({ productos = new Map([['1', true], ['2', true]]), 
     async crearDetalles(filas, t) { await pasar('crearDetalles', [filas, t]); exigirTransaccion(t, 'crearDetalles'); provisional.detalles.push(...filas); },
     // Inserta el pago.
     async crearPago(datos, t) { await pasar('crearPago', [datos, t]); exigirTransaccion(t, 'crearPago'); provisional.pagos.push(datos); },
+    async crearPagoBancaMovil(datos, t) {
+      await pasar('crearPagoBancaMovil', [datos, t]);
+      exigirTransaccion(t, 'crearPagoBancaMovil');
+      const id_pago = String(500 + confirmado.pagos.length + provisional.pagos.length);
+      provisional.pagos.push({ ...datos, id_pago });
+      return id_pago;
+    },
+    async crearComprobante(datos, t) {
+      await pasar('crearComprobante', [datos, t]);
+      exigirTransaccion(t, 'crearComprobante');
+      if (!provisional.pagos.some((pago) => pago.id_pago === datos.id_pago)) throw new Error('comprobante-sin-pago');
+      provisional.comprobantes.push(datos);
+    },
     // Inserta el historial.
     async crearHistorial(datos, t) { await pasar('crearHistorial', [datos, t]); exigirTransaccion(t, 'crearHistorial'); provisional.historial.push(datos); },
     // Inserta una auditoría.
@@ -165,7 +178,7 @@ export function crearAlmacen({ productos = new Map([['1', true], ['2', true]]), 
     // Objeto que recibe el trabajo.
     transaccionActual = { id: numeroTransaccion };
     // Estado provisional vacío.
-    provisional = { pedidos: [], detalles: [], pagos: [], historial: [], auditorias: [], notificaciones: [] };
+    provisional = { pedidos: [], detalles: [], pagos: [], comprobantes: [], historial: [], auditorias: [], notificaciones: [] };
     // Anota el inicio.
     eventos.push('begin');
     // Ejecuta el trabajo.

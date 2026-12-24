@@ -1,6 +1,10 @@
 // TSK-087 (4.2.2, incremento 2). Traduce HTTP al registro de pedidos de E1, sin reglas de negocio.
 // Nunca registra el token de cotización ni el cuerpo recibido: solo el nombre técnico de un fallo inesperado.
 
+import { crearRecibirComprobante } from '../middlewares/recibirComprobante.js';
+
+const recibirComprobante = crearRecibirComprobante();
+
 // Extrae la credencial de sesión de la cabecera Authorization.
 const tokenDe = (req) => /^Bearer ([A-Za-z0-9._-]{20,2000})$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
 
@@ -51,6 +55,7 @@ export function crearPedidoController({ sesion, pedidos, cancelacion }) {
         responderError(res, error);
       }
     },
+    leerMultipart: (req, res, next) => recibirComprobante(req, res, (error) => (error ? responderError(res, error) : next())),
     ...(cancelacion === undefined ? {} : {
       cancelarPropio: manejar(async (req, res) => {
         const resultado = await cancelacion.cancelar(res.locals.usuario.id_usuario, req.params.id, req.body);
@@ -60,7 +65,7 @@ export function crearPedidoController({ sesion, pedidos, cancelacion }) {
     // Registra el pedido: 201 si es nuevo y 200 si ya existía con el mismo contenido.
     registrar: manejar(async (req, res) => {
       // Delega todas las reglas en el servicio; el titular sale de la sesión.
-      const resultado = await pedidos.registrar(req.body, res.locals.usuario.id_usuario);
+      const resultado = await pedidos.registrar(req.body, res.locals.usuario.id_usuario, req.is('multipart/form-data') ? { multipart: true, archivo: req.file } : undefined);
       // Responde sin caché, porque contiene datos del titular.
       res.set('Cache-Control', 'no-store').status(resultado.idempotente ? 200 : 201).json({ pedido: resultado.pedido, idempotente: resultado.idempotente });
     })

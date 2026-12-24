@@ -15,6 +15,7 @@ const CAMPOS_OBLIGATORIOS = ['cotizacion', 'total_cotizado', 'metodo_pago'];
 const METODOS_PAGO = ['efectivo', 'banca_movil'];
 // Longitud máxima de las observaciones (propuesta del contrato, DP-21).
 const MAXIMO_OBSERVACIONES = 500;
+const MAXIMO_REFERENCIA = 100;
 // Caracteres de control Unicode, que no se guardan en datos visibles.
 const CARACTER_DE_CONTROL = /\p{Cc}/u;
 
@@ -29,7 +30,7 @@ function esObjetoPlano(valor) {
 }
 
 // Recibe el cuerpo sin confiar en él; devuelve una copia validada o null, sin explicar con datos el rechazo.
-export function validarPedido(entrada) {
+export function validarPedido(entrada, { multipart = false } = {}) {
   // Un getter o Proxy hostil puede lanzar al inspeccionarse; cualquier fallo equivale a entrada inválida.
   try {
     // El cuerpo debe ser un objeto literal.
@@ -39,9 +40,9 @@ export function validarPedido(entrada) {
     // Todos los campos obligatorios deben existir como propiedades propias.
     if (!CAMPOS_OBLIGATORIOS.every((campo) => claves.includes(campo))) return null;
     // Ninguna clave puede quedar fuera de la lista cerrada.
-    if (!claves.every((clave) => CAMPOS_PERMITIDOS.includes(clave))) return null;
+    if (!claves.every((clave) => CAMPOS_PERMITIDOS.includes(clave) || (multipart && clave === 'referencia'))) return null;
     // Lee cada campo una sola vez para validar y copiar el mismo valor.
-    const { cotizacion, total_cotizado, metodo_pago, observaciones, id_direccion } = entrada;
+    const { cotizacion, total_cotizado, metodo_pago, observaciones, id_direccion, referencia } = entrada;
     // El token solo debe ser una cadena aquí; su validez la decide el servicio con 422.
     if (typeof cotizacion !== 'string') return null;
     // El total aceptado debe ser un importe en texto.
@@ -50,6 +51,12 @@ export function validarPedido(entrada) {
     if (typeof metodo_pago !== 'string' || !METODOS_PAGO.includes(metodo_pago)) return null;
     // Prepara la copia validada.
     const copia = { cotizacion, total_cotizado, metodo_pago, observaciones: null };
+    if (multipart) {
+      if (metodo_pago === 'banca_movil') {
+        if (typeof referencia !== 'string' || !referencia.isWellFormed() || CARACTER_DE_CONTROL.test(referencia) || referencia.trim() === '' || [...referencia.trim()].length > MAXIMO_REFERENCIA) return null;
+        copia.referencia = referencia.trim();
+      } else if (claves.includes('referencia')) return null;
+    }
     // Las observaciones son opcionales.
     if (claves.includes('observaciones')) {
       // Deben ser texto bien formado, sin caracteres de control y de hasta 500 caracteres.

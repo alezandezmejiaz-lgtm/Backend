@@ -21,6 +21,7 @@ import { esIdentificadorValido } from '../utils/identificador.js';
 // Interpretación estricta de configuracion_negocio y evaluación del horario.
 import { estaAbierto, interpretarConfiguracionNegocio } from '../utils/horarioNegocio.js';
 import { resolverEntregaDomicilio } from './coberturaService.js';
+import { MAXIMO_BYTES_COMPROBANTE, detectarTipoComprobante } from './comprobanteAlmacenService.js';
 
 // Longitud mínima de la clave con la que se deriva el código del pedido.
 const BYTES_MINIMOS_CLAVE = 32;
@@ -80,12 +81,14 @@ function clasificarCruda(error) {
 }
 
 // Crea el servicio; la configuración, el repositorio y las dependencias se inyectan sin valores por defecto salvo los reintentos provisionales.
-export function crearPedidoService({ configuracion, repositorio, enTransaccion, ahoraSegundos, verificarEdad, notificarPush, maximoIntentos = INTENTOS_PROVISIONALES, esperar = esperarReal, aleatorio = Math.random, cobertura, leerDireccion } = {}) { // El objeto vacío lleva al error de composición.
+export function crearPedidoService({ configuracion, repositorio, enTransaccion, ahoraSegundos, verificarEdad, notificarPush, maximoIntentos = INTENTOS_PROVISIONALES, esperar = esperarReal, aleatorio = Math.random, cobertura, leerDireccion, bancaMovil } = {}) { // El objeto vacío lleva al error de composición.
   if ((cobertura !== undefined && typeof cobertura?.evaluar !== 'function') || (leerDireccion !== undefined && typeof leerDireccion !== 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
+  if (bancaMovil !== undefined && !['disponible', 'guardar', 'descartarPreparado'].every((nombre) => typeof bancaMovil?.almacen?.[nombre] === 'function') || (bancaMovil !== undefined && typeof bancaMovil?.datosBancarios?.leer !== 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
   // Operaciones del repositorio que el servicio necesita.
   const operaciones = ['buscarPorCodigo', 'leerTelefonoUsuario', 'leerConfiguracionNegocio', 'listarAdministradoresActivos', 'bloquearProductoActivo', 'crearPedido', 'crearDetalles', 'crearPago', 'crearHistorial', 'crearAuditoria', 'crearNotificaciones'];
   // Exige el repositorio completo, la transacción, el reloj y funciones válidas: su ausencia es un error de composición, no de configuración.
   if (!operaciones.every((nombre) => typeof repositorio?.[nombre] === 'function') || typeof enTransaccion !== 'function' || typeof ahoraSegundos !== 'function' || typeof esperar !== 'function' || typeof aleatorio !== 'function' || !Number.isSafeInteger(maximoIntentos) || maximoIntentos < 1 || maximoIntentos > 10) throw new TypeError('Dependencias de pedidos incompletas.');
+  if (bancaMovil !== undefined && !['crearPagoBancaMovil', 'crearComprobante'].every((nombre) => typeof repositorio?.[nombre] === 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
   // El verificador de edad y el push son opcionales; si existen deben ser funciones.
   if ((verificarEdad !== undefined && typeof verificarEdad !== 'function') || (notificarPush !== undefined && typeof notificarPush !== 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
   // Lee la configuración sin fallar si es parcial: lo que falte se traduce en 503 al solicitar.
@@ -201,6 +204,47 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     }
   }
 
+  async function bancaHabilitada() {
+    if (bancaMovil === undefined) return false;
+    try {
+      if ((await bancaMovil.almacen.disponible()) !== true) return false;
+      await bancaMovil.datosBancarios.leer();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function validarComprobante(archivo) {
+    if (archivo === undefined || archivo === null) throw new ErrorPedido(422, 'comprobante_requerido');
+    const contenido = archivo.buffer;
+    if (!Buffer.isBuffer(contenido)) throw new ErrorPedido(400, 'entrada_invalida');
+    if (contenido.length > MAXIMO_BYTES_COMPROBANTE) throw new ErrorPedido(413, 'archivo_demasiado_grande');
+    if (detectarTipoComprobante(contenido) === null) throw new ErrorPedido(415, 'tipo_archivo_no_permitido');
+  }
+
+  async function prepararComprobante(archivo) {
+    try {
+      return await bancaMovil.almacen.guardar(archivo.buffer);
+    } catch {
+      throw indisponible();
+    }
+  }
+
+  async function descartarComprobante(comprobante, error, codigo) {
+    if (comprobante === null) return;
+    if (error?.incierto === true) {
+      let existente;
+      try {
+        existente = await repositorio.buscarPorCodigo(codigo);
+      } catch {
+        return;
+      }
+      if (existente !== null) return;
+    }
+    await bancaMovil.almacen.descartarPreparado(comprobante.referencia).catch(() => false);
+  }
+
   // Comprueba las condiciones mutables antes de abrir la transacción; devuelve la configuración del negocio y el resultado de edad.
   async function comprobarCondiciones(contexto, ahora) {
     // Extrae los datos de la solicitud.
@@ -208,7 +252,7 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     // Vigencia de la cotización con el reloj del servidor: caduca en exp, inclusive.
     if (!estaVigente(carga, ahora)) throw mutable(409, 'cotizacion_caducada', { vigente_hasta: aIso(carga.exp), hora_servidor: aIso(ahora) });
     // La banca móvil sigue sin habilitar hasta que se apruebe DP-03.
-    if (datos.metodo_pago !== 'efectivo') throw mutable(422, 'metodo_pago_no_habilitado');
+    if (datos.metodo_pago !== 'efectivo' && bancaMovil === undefined) throw mutable(422, 'metodo_pago_no_habilitado');
     // Declara la fila de configuración.
     let fila;
     // Protege la lectura de configuracion_negocio.
@@ -226,7 +270,8 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     // El retiro debe estar habilitado; si no, la configuración no permite este registro.
     if (carga.modalidad_entrega === 'domicilio' ? negocio.modalidades.domicilio === false : negocio.modalidades.retiro !== true) throw mutable(409, 'horario_no_configurado');
     // El efectivo debe estar habilitado en la configuración.
-    if (negocio.metodos.efectivo !== true) throw mutable(422, 'metodo_pago_no_habilitado');
+    if (datos.metodo_pago === 'efectivo' ? negocio.metodos.efectivo !== true : negocio.metodos.banca_movil !== true || !(await bancaHabilitada())) throw mutable(422, 'metodo_pago_no_habilitado');
+    if (datos.metodo_pago === 'banca_movil') validarComprobante(contexto.archivo);
     // El horario debe permitir el registro en este instante.
     if (!estaAbierto(negocio.horario, ahora)) throw mutable(409, 'fuera_de_horario');
     if (carga.modalidad_entrega === 'domicilio') {
@@ -303,13 +348,16 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     // Inserta las líneas con el precio firmado y su subtotal calculado en céntimos.
     await repositorio.crearDetalles(carga.lineas.map((linea) => ({ id_pedido: idPedido, id_producto: linea.id_producto, cantidad: linea.cantidad, precio_unitario: linea.precio_unitario, subtotal: centimosATexto(BigInt(linea.cantidad) * textoACentimos(linea.precio_unitario)), created_at: fecha, updated_at: fecha })), t);
     // Crea el pago en efectivo pendiente por el total, en la misma transacción.
-    await repositorio.crearPago({ id_pedido: idPedido, metodo: 'efectivo', monto: carga.total, estado: 'pendiente', created_at: fecha, updated_at: fecha }, t);
+    if (datos.metodo_pago === 'banca_movil') {
+      const idPago = await repositorio.crearPagoBancaMovil({ id_pedido: idPedido, metodo: 'banca_movil', monto: carga.total, estado: 'en_verificacion', referencia: datos.referencia, created_at: fecha, updated_at: fecha }, t);
+      await repositorio.crearComprobante({ id_pago: idPago, archivo_url: contexto.comprobante.referencia, tipo_archivo: contexto.comprobante.tipo, fecha_carga: fecha, created_at: fecha, updated_at: fecha }, t);
+    } else await repositorio.crearPago({ id_pedido: idPedido, metodo: 'efectivo', monto: carga.total, estado: 'pendiente', created_at: fecha, updated_at: fecha }, t);
     // Registra el alta en el historial: de NULL a pendiente.
     await repositorio.crearHistorial({ id_pedido: idPedido, id_usuario: idUsuario, estado_anterior: null, estado_nuevo: 'pendiente', motivo: null, fecha_cambio: fecha, created_at: fecha, updated_at: fecha }, t);
     // Audita el resultado de la verificación de edad, sin documentos ni imágenes.
     await repositorio.crearAuditoria({ id_usuario: idUsuario, accion: 'verificar_edad', entidad: 'pedidos', id_registro: idPedido, fecha, detalle: { resultado: previas.edad.resultado, momento: 'registro', metodo: previas.edad.metodo }, created_at: fecha, updated_at: fecha }, t);
     // Audita el alta con la identidad y la vigencia de la cotización, sin token ni datos personales.
-    await repositorio.crearAuditoria({ id_usuario: idUsuario, accion: 'registrar_pedido', entidad: 'pedidos', id_registro: idPedido, fecha, detalle: { id_cotizacion: carga.id_cotizacion, emitida_en: aIso(carga.iat), vigente_hasta: aIso(carga.exp), modalidad_entrega: carga.modalidad_entrega, metodo_pago: 'efectivo', total: carga.total }, created_at: fecha, updated_at: fecha }, t);
+    await repositorio.crearAuditoria({ id_usuario: idUsuario, accion: 'registrar_pedido', entidad: 'pedidos', id_registro: idPedido, fecha, detalle: { id_cotizacion: carga.id_cotizacion, emitida_en: aIso(carga.iat), vigente_hasta: aIso(carga.exp), modalidad_entrega: carga.modalidad_entrega, metodo_pago: datos.metodo_pago, total: carga.total, ...(datos.metodo_pago === 'banca_movil' ? { comprobante_adjunto: true, tipo_comprobante: contexto.comprobante.tipo } : {}) }, created_at: fecha, updated_at: fecha }, t);
     // Lee los administradores activos para avisarles del pedido nuevo.
     const administradores = await repositorio.listarAdministradoresActivos(t);
     // Persiste una notificación por administrador, solo con el tipo de evento y el código del pedido (RNF-082).
@@ -352,12 +400,18 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
           // Busca el pedido que ganó la carrera.
           const fila = await buscar(contexto.codigo);
           // Si no aparece, no se puede responder con seguridad.
-          if (fila === null) throw indisponible();
+          if (fila === null) {
+            const incierto = indisponible();
+            incierto.incierto = true;
+            throw incierto;
+          }
           // Entrega el pedido existente para responder por §5.3.
           return { duplicado: fila };
         }
         // Cualquier otro fallo de escritura revierte todo y responde 503 sin detalles.
-        throw indisponible();
+        const incierto = indisponible();
+        incierto.incierto = true;
+        throw incierto;
       }
     }
   }
@@ -371,15 +425,18 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
   }
 
   // Registra el pedido del titular autenticado; entrada es el cuerpo sin validar e idUsuario sale siempre del JWT.
-  async function registrar(entrada, idUsuario) {
+  async function registrar(entrada, idUsuario, adjunto = {}) {
+    const multipart = adjunto?.multipart === true;
+    const archivo = adjunto?.archivo;
     // Sin clave, tope o clave de código válidos no se registra ningún pedido (503, sin valores por defecto).
     if (!configurado) throw indisponible();
     // El titular lo entrega la sesión; un valor inválido es un fallo de integración.
     if (!esIdentificadorValido(idUsuario)) throw new ErrorPedido(401, 'sesion_no_valida');
     // Valida la estructura con lista cerrada de campos.
-    const datos = validarPedido(entrada);
+    const datos = validarPedido(entrada, { multipart });
     // Cuerpo inválido: 400 sin eco de valores.
     if (datos === null) throw new ErrorPedido(400, 'entrada_invalida');
+    if (datos.metodo_pago === 'efectivo' && archivo !== undefined && archivo !== null) throw new ErrorPedido(400, 'entrada_invalida');
     // Toma el instante del servidor para verificar el token.
     const ahora = leerReloj();
     // Verifica firma, versión, titular, coherencia, emisión y tope de duración; la caducidad NO se comprueba todavía.
@@ -399,7 +456,7 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     // Deriva el código del pedido desde el titular y la cotización.
     const codigo = derivarCodigoPedido({ clave: clavePedidos, idUsuario, idCotizacion: carga.id_cotizacion });
     // Agrupa lo que comparten los pasos siguientes.
-    const contexto = { datos, carga, idUsuario, codigo };
+    const contexto = { datos, carga, idUsuario, codigo, archivo, comprobante: null };
     // Resolución temprana: si el pedido ya existe se responde sin revalidar nada mutable, aunque la cotización haya caducado.
     const existente = await buscar(codigo);
     // Responde por §5.3.
@@ -408,10 +465,20 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     return conRecomprobacion(contexto, async () => {
       // Comprueba vigencia, métodos, horario, teléfono y edad con lecturas sin bloqueo.
       const previas = await comprobarCondiciones(contexto, ahora);
+      if (datos.metodo_pago === 'banca_movil') contexto.comprobante = await prepararComprobante(archivo);
       // Ejecuta la transacción con reintentos acotados.
-      const resultado = await ejecutarTransaccion(contexto, previas);
+      let resultado;
+      try {
+        resultado = await ejecutarTransaccion(contexto, previas);
+      } catch (error) {
+        await descartarComprobante(contexto.comprobante, error, codigo);
+        throw error;
+      }
       // Si otra solicitud ganó la carrera por la clave única, responde por §5.3.
-      if (resultado.duplicado !== undefined) return resolverExistente(resultado.duplicado, contexto);
+      if (resultado.duplicado !== undefined) {
+        await descartarComprobante(contexto.comprobante, undefined, codigo);
+        return resolverExistente(resultado.duplicado, contexto);
+      }
       // Avisa por push solo después del COMMIT, sin esperar su resultado.
       avisarPush(codigo, resultado.administradores);
       // Responde con el pedido nuevo, construido con los datos firmados y T0.
@@ -441,7 +508,7 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
           // Líneas con precio firmado y subtotal en céntimos.
           detalles: carga.lineas.map((linea) => ({ id_producto: linea.id_producto, cantidad: linea.cantidad, precio_unitario: linea.precio_unitario, subtotal: centimosATexto(BigInt(linea.cantidad) * textoACentimos(linea.precio_unitario)) })),
           // Pago en efectivo pendiente por el total.
-          pago: { metodo: 'efectivo', estado: 'pendiente', monto: carga.total }
+          pago: datos.metodo_pago === 'banca_movil' ? { metodo: 'banca_movil', estado: 'en_verificacion', monto: carga.total } : { metodo: 'efectivo', estado: 'pendiente', monto: carga.total }
         }
       };
     });

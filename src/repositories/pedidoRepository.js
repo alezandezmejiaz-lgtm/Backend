@@ -77,7 +77,7 @@ function aImporte(valor) {
 
 // Construye el repositorio con los modelos inyectados.
 // TSK-088 (E8): inventarioModel, movimientoModel, crearLiteral y operadorMayorOIgual son opcionales; solo las operaciones de confirmación los exigen.
-export function crearPedidoRepository({ pedidoModel, pedidoDetalleModel, pagoModel, historialEstadoPedidoModel, notificacionModel, configuracionNegocioModel, auditoriaModel, usuarioModel, rolModel, productoModel, categoriaModel, inventarioModel, movimientoModel, crearLiteral, operadorMayorOIgual } = {}) { // El objeto vacío lleva al error controlado.
+export function crearPedidoRepository({ pedidoModel, pedidoDetalleModel, pagoModel, historialEstadoPedidoModel, notificacionModel, configuracionNegocioModel, auditoriaModel, usuarioModel, rolModel, productoModel, categoriaModel, inventarioModel, movimientoModel, comprobantePagoModel, crearLiteral, operadorMayorOIgual } = {}) { // El objeto vacío lleva al error controlado.
   // Reúne los modelos de lectura que deben exponer findOne y findAll.
   const lectura = [pedidoModel, pedidoDetalleModel, pagoModel, configuracionNegocioModel, usuarioModel, productoModel, categoriaModel];
   // Reúne los modelos de escritura que deben exponer create.
@@ -236,6 +236,25 @@ export function crearPedidoRepository({ pedidoModel, pedidoDetalleModel, pagoMod
     return ejecutar(async () => {
       // Crea la fila del pago; id_venta queda NULL por el CHECK de exclusión.
       await pagoModel.create(datos, { fields: ['id_pedido', 'metodo', 'monto', 'estado', 'created_at', 'updated_at'], transaction, logging: false });
+    }, 'escritura_fallida');
+  }
+
+  async function crearPagoBancaMovil(datos, transaction) {
+    exigirModelo(pagoModel, 'create');
+    exigirTransaccion(transaction);
+    return ejecutar(async () => {
+      const fila = await pagoModel.create(datos, { fields: ['id_pedido', 'metodo', 'monto', 'estado', 'referencia', 'created_at', 'updated_at'], transaction, logging: false });
+      const id = String(fila.id_pago);
+      if (!esIdentificadorValido(id)) throw new ErrorPedidoRepository('fila_inconsistente');
+      return id;
+    }, 'escritura_fallida');
+  }
+
+  async function crearComprobante(datos, transaction) {
+    exigirModelo(comprobantePagoModel, 'create');
+    exigirTransaccion(transaction);
+    return ejecutar(async () => {
+      await comprobantePagoModel.create(datos, { fields: ['id_pago', 'archivo_url', 'tipo_archivo', 'fecha_carga', 'created_at', 'updated_at'], transaction, logging: false });
     }, 'escritura_fallida');
   }
 
@@ -454,5 +473,5 @@ export function crearPedidoRepository({ pedidoModel, pedidoDetalleModel, pagoMod
   }
 
   // Expone únicamente estas operaciones en un objeto congelado.
-  return Object.freeze({ buscarPorCodigo, leerTelefonoUsuario, leerConfiguracionNegocio, listarAdministradoresActivos, bloquearProductoActivo, crearPedido, crearDetalles, crearPago, crearHistorial, crearAuditoria, crearNotificaciones, bloquearPedido, leerPagoPedido, leerDetallesPedido, leerProductoActivo, bloquearInventario, leerStockProducto, descontarStock, actualizarEstadoPedido, crearMovimientos });
+  return Object.freeze({ buscarPorCodigo, leerTelefonoUsuario, leerConfiguracionNegocio, listarAdministradoresActivos, bloquearProductoActivo, crearPedido, crearDetalles, crearPago, crearPagoBancaMovil, crearComprobante, crearHistorial, crearAuditoria, crearNotificaciones, bloquearPedido, leerPagoPedido, leerDetallesPedido, leerProductoActivo, bloquearInventario, leerStockProducto, descontarStock, actualizarEstadoPedido, crearMovimientos });
 }

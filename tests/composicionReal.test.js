@@ -73,6 +73,7 @@ test('la composición real expone las rutas de edad, restablecimiento y canje si
   t.after(() => sequelize.close());
   const opciones = await construirOpcionesComposicion({ sequelize, entorno: {} });
   assert.deepEqual([opciones.pedidos.cancelacionUsuario, typeof opciones.pedidos.repositorio.leerStockProducto], [true, 'function']);
+  assert.deepEqual([opciones.pedidos.comprobantes, typeof opciones.pedidos.repositorio.crearPagoBancaMovil, typeof opciones.pedidos.repositorio.crearComprobante], [undefined, 'function', 'function']);
   const app = await componerServidorLocal({ express, ...opciones, entorno: entornoCompleto() });
   const servidor = await abrirServidorLocal(app, t);
   const pedir = async (method, ruta, cuerpo) => {
@@ -95,12 +96,28 @@ test('la composición real expone las rutas de edad, restablecimiento y canje si
   for (const [metodo, ruta, cuerpo] of [['GET', '/api/admin/clientes'], ['GET', '/api/admin/clientes/2'], ['GET', '/api/admin/clientes/2/pedidos'], ['PATCH', '/api/admin/clientes/2', { telefono: '0990000000' }]]) assert.deepEqual(await pedir(metodo, ruta, cuerpo), [401, { error: 'sesion_no_valida' }], `${metodo} ${ruta}`);
   for (const accion of ['preparacion', 'listo', 'entrega', 'incidencia']) assert.deepEqual(await pedir('POST', `/api/admin/pedidos/5/${accion}`, accion === 'incidencia' ? { motivo: 'x' } : undefined), [401, { error: 'sesion_no_valida' }], accion);
   assert.deepEqual(await pedir('POST', '/api/pedidos/5/cancelacion'), [401, { error: 'sesion_no_valida' }]);
+  const formulario = new FormData();
+  formulario.append('metodo_pago', 'banca_movil');
+  formulario.append('comprobante', new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }), 'a.png');
+  const multipart = await fetch(`http://127.0.0.1:${servidor.address().port}/api/pedidos`, { method: 'POST', body: formulario });
+  assert.deepEqual([multipart.status, await multipart.json()], [401, { error: 'sesion_no_valida' }]);
   for (const ruta of ['dashboard', 'pedidos-por-estado', 'inventario', 'movimientos', 'pagos', 'inventario/exportacion?formato=csv', 'pagos/exportacion?formato=csv']) assert.deepEqual(await pedir('GET', `/api/admin/reportes/${ruta}`), [401, { error: 'sesion_no_valida' }], ruta);
   for (const ruta of ['ventas', 'productos-mas-vendidos', 'ventas/detalle']) assert.deepEqual(await pedir('GET', `/api/admin/reportes/${ruta}`), [404, { error: 'no_encontrado' }], ruta);
   assert.deepEqual(await pedir('GET', '/api/pagos/banca-movil/datos'), [401, { error: 'sesion_no_valida' }]);
   assert.deepEqual(await pedir('POST', '/api/admin/inventario/perdidas', { producto: '1' }), [401, { error: 'sesion_no_valida' }]);
   assert.deepEqual(await pedir('POST', '/api/admin/cuentas/2/otra-ruta'), [404, { error: 'no_encontrado' }]);
   assert.deepEqual(await pedir('GET', '/api/usuarios/perfil'), [401, { error: 'sesion_no_valida' }]);
+});
+
+test('COMPROBANTES_DIR habilita el almacén privado de comprobantes solo si es una ruta absoluta; sin ella o relativa la banca móvil queda no habilitada', async (t) => {
+  const sequelize = instanciaSinConexion();
+  t.after(() => sequelize.close());
+  const absoluto = fileURLToPath(new URL('../uploads', import.meta.url));
+  const con = await construirOpcionesComposicion({ sequelize, entorno: { COMPROBANTES_DIR: absoluto } });
+  assert.equal(funciones(con.pedidos.comprobantes, ['disponible', 'guardar', 'descartarPreparado']), true);
+  for (const COMPROBANTES_DIR of [undefined, '', '   ', 'relativo/comprobantes']) assert.equal((await construirOpcionesComposicion({ sequelize, entorno: { COMPROBANTES_DIR } })).pedidos.comprobantes, undefined, String(COMPROBANTES_DIR));
+  const app = await componerServidorLocal({ express, ...con, entorno: entornoCompleto() });
+  assert.equal(typeof app, 'function');
 });
 
 test('sin RESTABLECIMIENTO_CLAVE, con una clave corta o repetida, o sin las claves de revocación o JWT válidas, la composición falla cerrada con mensaje fijo y sin mostrar valores', async () => {

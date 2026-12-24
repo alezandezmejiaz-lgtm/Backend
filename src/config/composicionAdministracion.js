@@ -331,7 +331,8 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       // Espera entre reintentos; undefined usa la espera real.
       esperar: pedidos.esperar,
       cobertura,
-      leerDireccion: pedidos.leerDireccion ?? cotizaciones?.leerDireccion
+      leerDireccion: pedidos.leerDireccion ?? cotizaciones?.leerDireccion,
+      bancaMovil: pedidos.comprobantes !== undefined && servicioDatosBancarios !== undefined ? { almacen: pedidos.comprobantes, datosBancarios: servicioDatosBancarios } : undefined
     });
     // Registra la ruta con el controlador y la sesion de Usuario ya compuesta.
     const cancelacionUsuario = pedidos.cancelacionUsuario === true ? crearCancelacionUsuarioService({ repositorio: pedidos.repositorio, enTransaccion, ahoraSegundos: pedidos.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)), maximoIntentos: pedidos.maximoIntentos, esperar: pedidos.esperar }) : undefined;
