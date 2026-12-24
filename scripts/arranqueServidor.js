@@ -75,6 +75,7 @@ import { definirModelosPedido } from '../src/models/pedidoModels.js';
 import { crearPedidoRepository } from '../src/repositories/pedidoRepository.js';
 import { definirComprobantePagoModel } from '../src/models/comprobantePagoModel.js';
 import { crearVerificacionPagosRepository } from '../src/repositories/verificacionPagosRepository.js';
+import { crearNotificacionesRepository } from '../src/repositories/notificacionesRepository.js';
 import { crearAlmacenDesdeEntorno } from '../src/services/comprobanteAlmacenService.js';
 // TSK-091: repositorio de solo consulta de pedidos (E2, E3, E6 y E7).
 import { crearPedidoConsultaRepository } from '../src/repositories/pedidoConsultaRepository.js';
@@ -395,7 +396,8 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     configuracion: crearConfiguracionRepository({ configuracionModel: modelosPedido.configuracionNegocioModel }),
     clientes: crearClientesRepository({ sequelize }),
     reportes: crearReportesRepository({ sequelize }),
-    verificacionPagos: crearVerificacionPagosRepository({ sequelize })
+    verificacionPagos: crearVerificacionPagosRepository({ sequelize }),
+    notificaciones: crearNotificacionesRepository({ sequelize })
   };
   // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
   const configuracionCotizacion = leerConfiguracionCotizacion(entorno);
