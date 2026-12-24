@@ -76,6 +76,8 @@ import { crearPedidoRepository } from '../src/repositories/pedidoRepository.js';
 import { definirComprobantePagoModel } from '../src/models/comprobantePagoModel.js';
 import { crearVerificacionPagosRepository } from '../src/repositories/verificacionPagosRepository.js';
 import { crearNotificacionesRepository } from '../src/repositories/notificacionesRepository.js';
+import { crearCatalogoPublicoRepository } from '../src/repositories/catalogoPublicoRepository.js';
+import { crearCatalogoPublicoService } from '../src/services/catalogoPublicoService.js';
 import { crearAlmacenDesdeEntorno } from '../src/services/comprobanteAlmacenService.js';
 // TSK-091: repositorio de solo consulta de pedidos (E2, E3, E6 y E7).
 import { crearPedidoConsultaRepository } from '../src/repositories/pedidoConsultaRepository.js';
@@ -362,7 +364,8 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   // Lectura de existencias reales (solo lectura, sin reserva), compartida con el catalogo y con E17.
   const existenciasRepository = crearExistenciasRepository({ inventarioModel: modelos.inventarioModel });
   // Une catalogo y existencias reales.
-  const catalogoService = crearCatalogoExistenciasService({ catalogoService: crearCatalogoService({ catalogoRepository }), existenciasRepository });
+  const baseCatalogoService = crearCatalogoService({ catalogoRepository });
+  const catalogoService = crearCatalogoExistenciasService({ catalogoService: baseCatalogoService, existenciasRepository });
   // Modelo de auditoria, definido una sola vez y compartido por las altas y los pedidos.
   const auditoriaModel = definirAuditoriaModel(sequelize, DataTypes);
   // Modelos de pedidos, detalles, pagos, historial, notificaciones y configuracion del negocio.
@@ -411,6 +414,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     repositorios,
     // Catalogo publico con existencias.
     catalogoService,
+    catalogoPublico: crearCatalogoPublicoService({ catalogoService: baseCatalogoService, repositorio: crearCatalogoPublicoRepository({ sequelize }) }),
     // Transaccion gestionada de Sequelize.
     enTransaccion: (trabajo) => sequelize.transaction(trabajo),
     // Almacen local de fotografias.
