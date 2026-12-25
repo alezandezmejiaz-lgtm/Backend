@@ -57,6 +57,24 @@ export function crearAsistentesController({ sesionUsuario, sesionAdmin, asistent
         if (res.locals.usuario?.rol !== 'Usuario') return responderError(res, { estado: 403, codigo: 'sin_permiso' });
         return next();
       },
+      abrirSesionVoz: async (req, res) => {
+        try {
+          const resultado = await asistentes.abrirSesionVoz(res.locals.usuario, req.params.asistente, req.body);
+          res.set('Cache-Control', 'no-store').status(201).json(resultado);
+        } catch (error) {
+          if (!error?.estado) console.log(`Fallo interno: ${error?.name ?? 'error'}`);
+          responderError(res, error);
+        }
+      },
+      cerrarSesionVoz: async (req, res) => {
+        try {
+          const resultado = await asistentes.cerrarSesionVoz(res.locals.usuario, req.params.asistente, req.params.id);
+          res.set('Cache-Control', 'no-store').status(200).json(resultado);
+        } catch (error) {
+          if (!error?.estado) console.log(`Fallo interno: ${error?.name ?? 'error'}`);
+          responderError(res, error);
+        }
+      },
       recibirAudio: (req, res, next) => {
         subirAudio(req, res, (error) => {
           if (error) return responderError(res, error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE' ? { estado: 413, codigo: 'audio_demasiado_grande' } : { estado: 400, codigo: 'entrada_invalida' });

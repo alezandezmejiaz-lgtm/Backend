@@ -334,8 +334,10 @@ test('los asistentes no pueden escribir: el servicio solo recibe lecturas, ningÃ
     assert.equal(/pedidoRepository|pedidoGestion|pagoModel|inventarioRepository|inventarioModel|inventarioService|confirmarPago|descontarStock|actualizarEstado|crearPago|crearPedido|crearMovimiento|\.update\(|\.create\(/.test(origen), false);
     assert.equal(/from 'openai|require\('openai|process\.env|OPENAI_|fetch\(|https?:\/\/|api[_-]?key|sequelize/i.test(origen), false);
   }
-  assert.equal(['post', 'put', 'patch', 'delete'].filter((metodo) => new RegExp(`app\\.${metodo}\\(`).test(rutas)).join(), 'post');
-  assert.equal((rutas.match(/app\./g) ?? []).length, 3);
+  assert.equal(['post', 'put', 'patch', 'delete'].filter((metodo) => new RegExp(`app\\.${metodo}\\(`).test(rutas)).join(), 'post,delete');
+  assert.equal((rutas.match(/app\./g) ?? []).length, 5);
+  assert.equal((rutas.match(/app\.delete\(/g) ?? []).length, 1);
+  assert.equal(/voz\/sesiones/.test(rutas), true);
   assert.equal((rutas.match(/app\.get\(/g) ?? []).length, 1);
   assert.equal(/app\.get\('\/api\/admin\/asistentes\/consumo'/.test(rutas), true);
 });
@@ -367,7 +369,7 @@ test('el servicio exige sus dependencias y rechaza puertos mal formados; un clas
 test('CORS: la ruta admite POST desde el origen de la app y no otros orÃ­genes', async (t) => {
   const m = await montar(t);
   const pre = await m.pedir('OPTIONS', RUTA('aac-001'), { origen: 'https://localhost' });
-  assert.deepEqual([pre.estado, pre.cabeceras.get('access-control-allow-origin'), pre.cabeceras.get('access-control-allow-methods'), pre.cabeceras.get('access-control-allow-credentials')], [204, 'https://localhost', 'POST', null]);
+  assert.deepEqual([pre.estado, pre.cabeceras.get('access-control-allow-origin'), pre.cabeceras.get('access-control-allow-methods'), pre.cabeceras.get('access-control-allow-credentials')], [204, 'https://localhost', 'POST,DELETE', null]);
   assert.equal((await m.pedir('OPTIONS', RUTA('aac-001'), { origen: 'https://otro.example.test' })).cabeceras.get('access-control-allow-origin'), null);
   for (const metodo of ['GET', 'PUT', 'PATCH', 'DELETE']) assert.equal((await m.pedir(metodo, RUTA('aac-001'), { token: await m.usuario() })).estado, 404, metodo);
 });

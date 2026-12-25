@@ -614,7 +614,7 @@ test('registro de solicitudes: ningun identificador numerico de la ruta aparece 
 // Caso de prueba (TSK-116-C1): normalizacion de la ruta para el registro.
 test('rutaParaRegistro sustituye solo segmentos enteros por :id y conserva el resto', () => {
   // Casos de entrada y salida esperada.
-  const casos = [['/api/admin/cuentas/12/verificacion-edad', '/api/admin/cuentas/:id/verificacion-edad'], ['/api/pedidos/7', '/api/pedidos/:id'], ['/api/admin/pedidos/5/confirmacion', '/api/admin/pedidos/:id/confirmacion'], ['/api/x/-3/y/+4/z', '/api/x/:id/y/:id/z'], ['/api/x/%31%32', '/api/x/:id'], ['/api/admin/cuentas/abc/verificacion-edad', '/api/admin/cuentas/abc/verificacion-edad'], ['/api/x/12a', '/api/x/12a'], ['/api/x/%E0%A4%A', '/api/x/%E0%A4%A'], ['/api/demo/catalogo', '/api/demo/catalogo'], ['/', '/']];
+  const casos = [['/api/admin/cuentas/12/verificacion-edad', '/api/admin/cuentas/:id/verificacion-edad'], ['/api/pedidos/7', '/api/pedidos/:id'], ['/api/admin/pedidos/5/confirmacion', '/api/admin/pedidos/:id/confirmacion'], ['/api/x/-3/y/+4/z', '/api/x/:id/y/:id/z'], ['/api/x/%31%32', '/api/x/:id'], ['/api/admin/cuentas/abc/verificacion-edad', '/api/admin/cuentas/abc/verificacion-edad'], ['/api/x/12a', '/api/x/12a'], ['/api/x/%E0%A4%A', '/api/x/%E0%A4%A'], ['/api/demo/catalogo', '/api/demo/catalogo'], ['/api/asistentes/aac-001/voz/sesiones/0123456789abcdef0123456789abcdef', '/api/asistentes/aac-001/voz/sesiones/:id'], ['/api/x/0123456789ABCDEF0123456789ABCDEF', '/api/x/0123456789ABCDEF0123456789ABCDEF'], ['/', '/']];
   // Recorre cada caso.
   for (const [entrada, esperado] of casos) assert.equal(rutaParaRegistro(entrada), esperado);
 });

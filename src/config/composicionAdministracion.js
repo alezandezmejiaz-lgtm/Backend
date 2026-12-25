@@ -106,6 +106,7 @@ import { crearResolvedorOrigen, leerConfiguracionOrigen } from '../utils/origenC
 
 // TSK-116-C1: segmento de ruta que es un entero (con signo opcional), es decir, un identificador de cuenta, pedido o producto.
 const SEGMENTO_NUMERICO = /^[+-]?\d+$/;
+const SEGMENTO_SESION_VOZ = /^[0-9a-f]{32}$/;
 
 // TSK-116-C1: devuelve la ruta para el registro del servidor sustituyendo por ':id' cada segmento que sea un entero, incluso si llega codificado (%32).
 // Solo sustituye los segmentos enteros por ':id' y conserva los demas segmentos tal cual, por lo que NO garantiza que la ruta no contenga otros identificadores (por ejemplo, codigos o nombres en un segmento no numerico).
@@ -118,7 +119,7 @@ export function rutaParaRegistro(ruta) {
     // Un porcentaje mal formado lanza URIError: en ese caso se compara el segmento tal cual.
     try { decodificado = decodeURIComponent(segmento); } catch { /* sin decodificar: se mantiene el segmento original */ }
     // Un entero se sustituye por el marcador; cualquier otro segmento se conserva.
-    return SEGMENTO_NUMERICO.test(decodificado) ? ':id' : segmento;
+    return SEGMENTO_NUMERICO.test(decodificado) || SEGMENTO_SESION_VOZ.test(decodificado) ? ':id' : segmento;
   }).join('/');
 }
 
@@ -262,7 +263,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       // La respuesta depende del origen recibido.
       res.set('Vary', 'Origin');
       // Autoriza exclusivamente el origen de Capacitor; cotizaciones solo POST y pedidos los metodos registrados.
-      if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': req.baseUrl === '/api/pedidos' ? metodosPedidos : req.baseUrl === '/api/notificaciones' || req.baseUrl === '/api/soporte' ? 'GET,POST' : req.baseUrl === '/api/negocio' || req.baseUrl === '/api/categorias' || req.baseUrl === '/api/productos' || req.baseUrl === '/api/pagos' ? 'GET' : 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
+      if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': req.baseUrl === '/api/pedidos' ? metodosPedidos : req.baseUrl === '/api/notificaciones' || req.baseUrl === '/api/soporte' ? 'GET,POST' : req.baseUrl === '/api/negocio' || req.baseUrl === '/api/categorias' || req.baseUrl === '/api/productos' || req.baseUrl === '/api/pagos' ? 'GET' : req.baseUrl === '/api/asistentes' ? 'POST,DELETE' : 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
       // La preflight termina sin cuerpo ni credenciales.
       if (req.method === 'OPTIONS') return res.set('Cache-Control', 'no-store').status(204).end();
       // Continua.
