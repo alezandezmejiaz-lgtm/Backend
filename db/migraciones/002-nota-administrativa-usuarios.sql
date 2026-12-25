@@ -2,7 +2,6 @@
 -- Agrega la nota administrativa interna del cliente (RF-181). Mantiene 24 tablas y 8 ENUM.
 -- Reversion (solo si se requiere): ALTER TABLE usuarios DROP COLUMN nota_administrativa;
 
-USE licoreria_junin_currinchero_v32;
 
 SET @existe := (
   SELECT COUNT(*) FROM information_schema.COLUMNS

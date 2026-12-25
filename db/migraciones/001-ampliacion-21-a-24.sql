@@ -6,7 +6,6 @@
 -- MySQL no admite ADD COLUMN IF NOT EXISTS: antes de cada bloque se comprueba con la consulta de verificacion indicada; si devuelve filas, el bloque ya esta aplicado.
 -- Referencia: docs/propuestas/esquema-24-tablas-propuesto.sql y propuesta-ampliacion-de-esquema-costos-iva-gastos.md (TSK-165).
 
-USE licoreria_junin_currinchero_v32;
 
 -- Verificacion previa: debe devolver 21.
 SELECT COUNT(*) AS total_tablas FROM information_schema.tables

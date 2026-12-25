@@ -3,7 +3,6 @@
 -- No inventa datos: direccion, telefono y tipo de cuenta quedan sin valor hasta que el propietario los proporcione.
 -- Banca movil queda en false: se activa despues con PATCH /api/admin/configuracion cuando exista COMPROBANTES_DIR.
 
-USE licoreria_junin_currinchero_v32;
 
 INSERT INTO configuracion_negocio (nombre_comercial, direccion, telefono, horarios_json, modalidades_json, metodos_pago_json, datos_bancarios_json, stock_minimo_default, created_at, updated_at)
 SELECT
