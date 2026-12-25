@@ -69,7 +69,7 @@ test('sin repositorios.reportes las cinco rutas y la exportación no existen', a
 test('solo GET: las operaciones que dependen de decisiones pendientes y los demás métodos no existen', async (t) => {
   const { pedir, sesionAdmin } = await montar(t);
   const token = await sesionAdmin();
-  for (const ruta of ['ventas', 'productos-mas-vendidos', 'ventas/detalle', 'ventas/exportacion?formato=csv', 'productos-mas-vendidos/exportacion?formato=csv', 'ventas-detalle/exportacion?formato=csv', 'menor-movimiento']) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}`, { token })), error(404, 'no_encontrado'), ruta);
+  for (const ruta of ['productos-mas-vendidos', 'ventas/detalle', 'productos-mas-vendidos/exportacion?formato=csv', 'anuladas/exportacion?formato=csv', 'ventas-detalle/exportacion?formato=csv', 'menor-movimiento']) assert.deepEqual(resumen(await pedir('GET', `${BASE}/${ruta}`, { token })), error(404, 'no_encontrado'), ruta);
   for (const metodo of ['POST', 'PUT', 'PATCH', 'DELETE']) for (const [ruta] of RUTAS) assert.equal((await pedir(metodo, `${BASE}/${ruta}`, { token })).estado, 404, `${metodo} ${ruta}`);
 });
 
@@ -340,7 +340,7 @@ test('exportación CSV: exige reportes.consultar y reportes.exportar, valida ant
   }
   assert.equal((await pedirCrudo(`${BASE}/inventario/exportacion?formato=csv&estado=otro`, token)).estado, 400);
   assert.equal((await pedirCrudo(`${BASE}/inventario/exportacion?formato=csv&producto=01`, token)).estado, 400);
-  for (const ruta of ['ventas', 'productos-mas-vendidos', 'ventas-detalle', 'dashboard', 'otro']) assert.deepEqual([(await pedirCrudo(`${BASE}/${ruta}/exportacion?formato=csv&${ENERO}`, token)).estado], [404], ruta);
+  for (const ruta of ['anuladas', 'productos-mas-vendidos', 'ventas-detalle', 'dashboard', 'otro']) assert.deepEqual([(await pedirCrudo(`${BASE}/${ruta}/exportacion?formato=csv&${ENERO}`, token)).estado], [404], ruta);
   assert.equal(consultas(doble), 0);
   for (const sinSesion of [undefined, 'a'.repeat(40), await sesionUsuario()]) {
     const r = await pedirCrudo(`${BASE}/pagos/exportacion?formato=csv&${ENERO}`, sinSesion);

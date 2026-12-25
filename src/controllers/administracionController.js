@@ -117,6 +117,12 @@ export function crearAdministracionController({ sesion, administracion, resolver
       inventarioReportes: manejar(async (req, res) => res.status(200).json(await reportes.inventario(res.locals.usuario, req.query))),
       movimientosReportes: manejar(async (req, res) => res.status(200).json(await reportes.movimientos(res.locals.usuario, req.query))),
       pagosReportes: manejar(async (req, res) => res.status(200).json(await reportes.pagos(res.locals.usuario, req.query))),
+      ventasReportes: manejar(async (req, res) => res.status(200).json(await reportes.ventas(res.locals.usuario, req.query))),
+      productosVendidosReportes: manejar(async (req, res) => res.status(200).json(await reportes.productosVendidos(res.locals.usuario, req.query))),
+      utilidadesReportes: manejar(async (req, res) => res.status(200).json(await reportes.utilidades(res.locals.usuario, req.query))),
+      ivaReportes: manejar(async (req, res) => res.status(200).json(await reportes.iva(res.locals.usuario, req.query))),
+      perdidasReportes: manejar(async (req, res) => res.status(200).json(await reportes.perdidas(res.locals.usuario, req.query))),
+      domiciliosReportes: manejar(async (req, res) => res.status(200).json(await reportes.domicilios(res.locals.usuario, req.query))),
       exportarReporte: manejar(async (req, res) => {
         const archivo = await reportes.exportar(res.locals.usuario, req.params.reporte, req.query);
         res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${archivo.nombre}"`, 'Cache-Control': 'no-store' }).status(200).send(archivo.contenido);

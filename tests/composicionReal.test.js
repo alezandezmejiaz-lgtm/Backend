@@ -60,7 +60,7 @@ test('el arranque real construye con los modelos Sequelize los repositorios de e
     assert.equal(funciones(repositorios.direcciones, ['listar', 'bloquearUsuario', 'contar', 'leerBloqueada', 'crear', 'actualizar', 'quitarPrincipal', 'existeReferenciaPedido', 'eliminar']), true);
     assert.equal(funciones(repositorios.configuracion, ['leerConfiguracion', 'leerConfiguracionBloqueada', 'actualizarConfiguracion']), true);
     assert.equal(funciones(repositorios.clientes, ['listarClientes', 'leerCliente', 'listarDirecciones', 'listarPedidos', 'leerClienteBloqueado', 'actualizarCliente']), true);
-    assert.equal(funciones(repositorios.reportes, ['contarPedidosPorEstado', 'contarPagosPorMetodoEstado', 'contarPedidosPendientes', 'contarProductos', 'contarExistenciasBajas', 'listarPedidosRecientes', 'listarInventario', 'exportarInventario', 'listarMovimientos', 'exportarMovimientos']), true);
+    assert.equal(funciones(repositorios.reportes, ['contarPedidosPorEstado', 'contarPagosPorMetodoEstado', 'contarPedidosPendientes', 'contarProductos', 'contarExistenciasBajas', 'listarPedidosRecientes', 'listarInventario', 'exportarInventario', 'listarMovimientos', 'exportarMovimientos', 'agregarVentas', 'agregarVentasPorProducto', 'agregarPerdidas', 'resumirDomicilios', 'sumarGastos']), true);
     assert.equal(funciones(repositorios.configuracion, ['leerDatosBancarios']), true);
     assert.deepEqual(Object.keys(repositorios).sort(), ['altas', 'clientes', 'configuracion', 'cuentas', 'cuentasAdmin', 'direcciones', 'edad', 'gastos', 'identidades', 'inventario', 'ivaCostos', 'listados', 'notificaciones', 'perfilUsuario', 'permisos', 'registro', 'reportes', 'restablecimiento', 'ventas', 'verificacionPagos']);
     assert.equal(funciones(repositorios.gastos, ['crearGasto', 'listarGastos']), true);
@@ -109,8 +109,8 @@ test('la composición real expone las rutas de edad, restablecimiento y canje si
   formulario.append('comprobante', new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }), 'a.png');
   const multipart = await fetch(`http://127.0.0.1:${servidor.address().port}/api/pedidos`, { method: 'POST', body: formulario });
   assert.deepEqual([multipart.status, await multipart.json()], [401, { error: 'sesion_no_valida' }]);
-  for (const ruta of ['dashboard', 'pedidos-por-estado', 'inventario', 'movimientos', 'pagos', 'inventario/exportacion?formato=csv', 'pagos/exportacion?formato=csv']) assert.deepEqual(await pedir('GET', `/api/admin/reportes/${ruta}`), [401, { error: 'sesion_no_valida' }], ruta);
-  for (const ruta of ['ventas', 'productos-mas-vendidos', 'ventas/detalle']) assert.deepEqual(await pedir('GET', `/api/admin/reportes/${ruta}`), [404, { error: 'no_encontrado' }], ruta);
+  for (const ruta of ['dashboard', 'pedidos-por-estado', 'inventario', 'movimientos', 'pagos', 'inventario/exportacion?formato=csv', 'pagos/exportacion?formato=csv', 'ventas', 'productos-vendidos', 'utilidades', 'iva', 'perdidas', 'domicilios', 'ventas/exportacion?formato=csv', 'domicilios/exportacion?formato=csv']) assert.deepEqual(await pedir('GET', `/api/admin/reportes/${ruta}`), [401, { error: 'sesion_no_valida' }], ruta);
+  for (const ruta of ['productos-mas-vendidos', 'ventas/detalle']) assert.deepEqual(await pedir('GET', `/api/admin/reportes/${ruta}`), [404, { error: 'no_encontrado' }], ruta);
   assert.deepEqual(await pedir('GET', '/api/pagos/banca-movil/datos'), [401, { error: 'sesion_no_valida' }]);
   for (const ruta of ['/api/productos?q=', '/api/productos?limite=51', '/api/productos?orden=x', '/api/productos/abc', '/api/categorias?x=1']) assert.deepEqual(await pedir('GET', ruta), [400, { error: 'entrada_invalida' }], ruta);
   for (const ruta of ['/api/categorias', '/api/productos', '/api/productos?q=vino&orden=precio_asc', '/api/productos/1']) assert.deepEqual(await pedir('GET', ruta), [503, { error: 'no_disponible' }], ruta);
