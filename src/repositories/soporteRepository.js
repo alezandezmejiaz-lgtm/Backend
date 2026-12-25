@@ -102,7 +102,9 @@ export function crearSoporteRepository({ sequelize } = {}) {
     if (!ESTADOS.includes(desde) || !ESTADOS.includes(hacia) || (idAsignado !== null && !esIdentificadorValido(idAsignado)) || !fechaValida(fecha)) throw new ErrorSoporteRepository('entrada_invalida');
     return ejecutar(async () => {
       const afectadas = await consultar('UPDATE solicitudes_soporte SET estado = $hacia, id_asignado = COALESCE(id_asignado, CAST($idAsignado AS SIGNED)), updated_at = $fecha WHERE id_solicitud = CAST($idSolicitud AS SIGNED) AND estado = $desde', { idSolicitud, desde, hacia, idAsignado, fecha }, transaction, 'BULKUPDATE');
-      return Number(afectadas);
+      if (Number(afectadas) > 0 || desde !== hacia) return Number(afectadas);
+      const coincidentes = await consultar('SELECT s.id_solicitud FROM solicitudes_soporte s WHERE s.id_solicitud = CAST($idSolicitud AS SIGNED) AND s.estado = $desde', { idSolicitud, desde }, transaction);
+      return Array.isArray(coincidentes) ? coincidentes.length : 0;
     }, 'escritura_fallida');
   }
 

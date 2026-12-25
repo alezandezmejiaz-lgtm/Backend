@@ -424,3 +424,78 @@ test('repositorio: SQL con parámetros enlazados, titularidad en la consulta, bl
   await assert.rejects(crearSoporteRepository({ sequelize: sequelizeFalso([new Error('SELECT secreto')]) }).leerSolicitudPropia({ idSolicitud: '5', idUsuario: '7' }), (e) => e.codigo === 'consulta_fallida' && !e.message.includes('secreto'));
   await assert.rejects(crearSoporteRepository({ sequelize: sequelizeFalso([[{ ...solicitud, estado: 'otro' }]]) }).leerSolicitudPropia({ idSolicitud: '5', idUsuario: '7' }), { codigo: 'consulta_fallida' });
 });
+
+function sequelizeMysqlConFilasCambiadas(inicial) {
+  const fila = { ...inicial };
+  const llamadas = [];
+  const segundo = (fecha) => Math.round(fecha.getTime() / 1000);
+  const query = async (sql, opciones) => {
+    llamadas.push([sql, opciones]);
+    if (/^SELECT .* FOR UPDATE$/.test(sql)) return [{ ...fila }];
+    if (/^INSERT INTO respuestas_soporte/.test(sql)) return [9, 1];
+    if (/^INSERT INTO notificaciones/.test(sql)) return [1, 1];
+    if (/^UPDATE solicitudes_soporte/.test(sql)) {
+      const { desde, hacia, idAsignado, fecha } = opciones.bind;
+      if (fila.estado !== desde) return 0;
+      const nuevo = { estado: hacia, id_asignado: fila.id_asignado ?? idAsignado, updated_at: segundo(fecha) };
+      const cambiadas = Object.keys(nuevo).some((campo) => String(nuevo[campo]) !== String(fila[campo]));
+      Object.assign(fila, nuevo);
+      return cambiadas ? 1 : 0;
+    }
+    if (/^SELECT s\.id_solicitud FROM solicitudes_soporte s WHERE .* AND s\.estado = \$desde$/.test(sql)) return fila.estado === opciones.bind.desde ? [{ id_solicitud: fila.id_solicitud }] : [];
+    throw new Error(`sentencia no esperada: ${sql}`);
+  };
+  return { fila, llamadas, query };
+}
+
+function servicioSobreMysql(inicial, ahora) {
+  const sequelize = sequelizeMysqlConFilasCambiadas(inicial);
+  const auditorias = [];
+  const filaVista = { ...inicial, created_at: new Date('2027-01-15T19:00:00.000Z'), updated_at: new Date('2027-01-15T20:00:00.000Z') };
+  const repositorioBase = crearSoporteRepository({ sequelize });
+  const repositorio = { ...repositorioBase, bloquearSolicitud: async (id, transaccion) => ({ ...(await repositorioBase.bloquearSolicitud(id, transaccion)), ...filaVista, ...sequelize.fila, id_solicitud: String(inicial.id_solicitud), id_usuario: String(inicial.id_usuario), id_asignado: sequelize.fila.id_asignado === null ? null : String(sequelize.fila.id_asignado) }) };
+  const servicio = crearSoporteService({ repositorio, autorizarPermisos: async () => {}, enTransaccion: (trabajo) => trabajo({ id: 1 }), crearAuditoria: async (datos) => { auditorias.push(datos); }, ahora, esperar: async () => {} });
+  return { servicio, sequelize, auditorias };
+}
+
+test('repositorio: actualizarSolicitud sin cambio de estado cuenta la fila coincidente aunque MySQL informe 0 filas cambiadas, y sigue dando 0 si el estado no coincide', async () => {
+  const t = { id: 1 };
+  const fecha = new Date('2027-01-15T20:00:00.400Z');
+  const coincide = sequelizeFalso([0, [{ id_solicitud: 5 }]]);
+  assert.equal(await crearSoporteRepository({ sequelize: coincide }).actualizarSolicitud({ idSolicitud: '5', desde: 'en_atencion', hacia: 'en_atencion', idAsignado: '1', fecha }, t), 1);
+  assert.equal(coincide.llamadas.length, 2);
+  assert.match(coincide.llamadas[1][0], /^SELECT s\.id_solicitud FROM solicitudes_soporte s WHERE s\.id_solicitud = CAST\(\$idSolicitud AS SIGNED\) AND s\.estado = \$desde$/);
+  assert.deepEqual([coincide.llamadas[1][1].bind, coincide.llamadas[1][1].transaction === t, coincide.llamadas[1][1].type], [{ idSolicitud: '5', desde: 'en_atencion' }, true, 'SELECT']);
+  const ajena = sequelizeFalso([0, []]);
+  assert.equal(await crearSoporteRepository({ sequelize: ajena }).actualizarSolicitud({ idSolicitud: '5', desde: 'pendiente', hacia: 'pendiente', fecha }, t), 0);
+  const conCambio = sequelizeFalso([1]);
+  assert.equal(await crearSoporteRepository({ sequelize: conCambio }).actualizarSolicitud({ idSolicitud: '5', desde: 'pendiente', hacia: 'pendiente', fecha }, t), 1);
+  assert.equal(conCambio.llamadas.length, 1);
+  const otroEstado = sequelizeFalso([0]);
+  assert.equal(await crearSoporteRepository({ sequelize: otroEstado }).actualizarSolicitud({ idSolicitud: '5', desde: 'pendiente', hacia: 'en_atencion', idAsignado: '1', fecha }, t), 0);
+  assert.equal(otroEstado.llamadas.length, 1);
+  const falla = sequelizeFalso([0, Object.assign(new Error('SELECT secreto'), { original: { errno: 1213 } })]);
+  await assert.rejects(crearSoporteRepository({ sequelize: falla }).actualizarSolicitud({ idSolicitud: '5', desde: 'pendiente', hacia: 'pendiente', fecha }, t), (e) => e.codigo === 'interbloqueo' && !e.message.includes('secreto'));
+});
+
+test('responder dentro del mismo segundo de la última actualización no da un 409 estado_cambiado falso, con la semántica de filas cambiadas de MySQL', async () => {
+  const ahora = () => new Date('2027-01-15T20:00:00.400Z');
+  const titular = servicioSobreMysql({ id_solicitud: 5, id_usuario: 7, id_pedido: null, asunto: 'A', descripcion: 'D', estado: 'pendiente', id_asignado: null, updated_at: Math.round(Date.parse('2027-01-15T20:00:00.000Z') / 1000) }, ahora);
+  const r = await titular.servicio.responderPropia({ id_usuario: '7' }, '5', { mensaje: 'Más datos del problema' });
+  assert.deepEqual([r.id_respuesta, r.estado], ['9', 'pendiente']);
+  assert.deepEqual(titular.auditorias.map((a) => [a.accion, a.id_registro]), [['responder_solicitud_soporte', '5']]);
+  assert.equal(titular.sequelize.llamadas.some(([sql]) => /^UPDATE/.test(sql)), true);
+
+  const enAtencion = { id_solicitud: 5, id_usuario: 7, id_pedido: null, asunto: 'A', descripcion: 'D', estado: 'en_atencion', updated_at: Math.round(Date.parse('2027-01-15T20:00:00.000Z') / 1000) };
+  const propia = servicioSobreMysql({ ...enAtencion, id_asignado: 1 }, ahora);
+  assert.equal((await propia.servicio.responderPropia({ id_usuario: '7' }, '5', { mensaje: 'Otra vez' })).estado, 'en_atencion');
+  const mismoAdmin = servicioSobreMysql({ ...enAtencion, id_asignado: 1 }, ahora);
+  assert.equal((await mismoAdmin.servicio.responderAdmin({ id_usuario: '1' }, '5', { mensaje: 'Respuesta' })).estado, 'en_atencion');
+  const otroAdmin = servicioSobreMysql({ ...enAtencion, id_asignado: 2 }, ahora);
+  assert.equal((await otroAdmin.servicio.responderAdmin({ id_usuario: '1' }, '5', { mensaje: 'Respuesta' })).estado, 'en_atencion');
+  assert.equal(String(otroAdmin.sequelize.fila.id_asignado), '2');
+  const cambio = servicioSobreMysql({ ...enAtencion, estado: 'pendiente', id_asignado: null }, ahora);
+  assert.deepEqual((await cambio.servicio.responderAdmin({ id_usuario: '1' }, '5', { mensaje: 'Primera respuesta' })).estado, 'en_atencion');
+  const resuelta = await cambio.servicio.cambiarEstado({ id_usuario: '1' }, '5', { estado: 'resuelta' });
+  assert.deepEqual([resuelta.solicitud.estado, resuelta.idempotente], ['resuelta', false]);
+});
