@@ -186,7 +186,7 @@ test('dependencias: sequelize es de producción y su uuid está sustituido por 1
   // Comprueba que sequelize no figure entre las dependencias de desarrollo.
   assert.equal(manifiesto.devDependencies?.sequelize, undefined);
   // Comprueba la versión exacta del controlador MySQL.
-  assert.equal(manifiesto.dependencies.mysql2, '3.24.6');
+  assert.equal(manifiesto.dependencies.mysql2, '3.27.0');
   // Comprueba que la sustitución se limite a uuid bajo sequelize.
   assert.deepEqual(manifiesto.overrides, { sequelize: { uuid: '11.1.1' } });
   // Comprueba que el lockfile no marque sequelize como paquete de desarrollo.
@@ -202,5 +202,5 @@ test('dependencias: sequelize es de producción y su uuid está sustituido por 1
   // Comprueba que el sequelize instalado coincida con la versión autorizada.
   assert.equal(leerJson('../node_modules/sequelize/package.json').version, '6.37.8');
   // Comprueba que el mysql2 instalado coincida con la versión autorizada.
-  assert.equal(leerJson('../node_modules/mysql2/package.json').version, '3.24.6');
+  assert.equal(leerJson('../node_modules/mysql2/package.json').version, '3.27.0');
 });

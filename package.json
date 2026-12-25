@@ -32,7 +32,7 @@
     "express": "5.3.0",
     "jose": "6.2.19",
     "multer": "2.5.0",
-    "mysql2": "3.24.6",
+    "mysql2": "3.27.0",
     "sequelize": "6.37.8"
   },
   "overrides": {
