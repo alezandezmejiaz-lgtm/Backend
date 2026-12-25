@@ -179,5 +179,35 @@ export function crearVentasRepository({ sequelize } = {}) {
     }, 'consulta_fallida');
   }
 
-  return Object.freeze({ leerConfiguracionNegocio, leerProductoParaVenta, existeVentaDePedido, leerLineasPedido, crearVenta, crearDetalles, crearPago, leerVenta, listarVentas });
+  async function bloquearVenta(idVenta, transaction) {
+    exigirTransaccion(transaction);
+    exigirIdentificador(idVenta);
+    return ejecutar(async () => {
+      const filas = await consultar('SELECT v.id_venta, v.id_pedido, v.numero_venta, v.estado, v.total FROM ventas v WHERE v.id_venta = CAST($idVenta AS SIGNED) FOR UPDATE', { idVenta }, transaction);
+      if (filas[0] === undefined) return null;
+      if (!ESTADOS.includes(filas[0].estado)) throw new TypeError('Estado inconsistente.');
+      return { id_venta: String(filas[0].id_venta), id_pedido: filas[0].id_pedido === null || filas[0].id_pedido === undefined ? null : String(filas[0].id_pedido), numero_venta: String(filas[0].numero_venta), estado: filas[0].estado, total: aImporte(filas[0].total) };
+    }, 'consulta_fallida');
+  }
+
+  async function leerLineasVenta(idVenta, transaction) {
+    exigirTransaccion(transaction);
+    exigirIdentificador(idVenta);
+    return ejecutar(async () => {
+      const filas = await consultar('SELECT vd.id_producto, vd.cantidad FROM venta_detalles vd WHERE vd.id_venta = CAST($idVenta AS SIGNED) ORDER BY vd.id_producto ASC', { idVenta }, transaction);
+      return filas.map((fila) => ({ id_producto: String(fila.id_producto), cantidad: entero(fila.cantidad) }));
+    }, 'consulta_fallida');
+  }
+
+  async function anularVenta({ idVenta, fecha } = {}, transaction) {
+    exigirTransaccion(transaction);
+    exigirIdentificador(idVenta);
+    if (!fechaValida(fecha)) throw new ErrorVentasRepository('entrada_invalida');
+    return ejecutar(async () => {
+      const afectadas = await consultar("UPDATE ventas SET estado = 'anulada', updated_at = $fecha WHERE id_venta = CAST($idVenta AS SIGNED) AND estado = 'registrada'", { idVenta, fecha }, transaction, 'BULKUPDATE');
+      return Number(afectadas);
+    }, 'escritura_fallida');
+  }
+
+  return Object.freeze({ leerConfiguracionNegocio, leerProductoParaVenta, existeVentaDePedido, leerLineasPedido, crearVenta, crearDetalles, crearPago, leerVenta, listarVentas, bloquearVenta, leerLineasVenta, anularVenta });
 }

@@ -78,6 +78,7 @@ FROM (
   UNION ALL SELECT 'soporte.atender', 'Responder y resolver solicitudes de soporte'
   UNION ALL SELECT 'soporte.consultar', 'Consultar solicitudes de soporte'
   UNION ALL SELECT 'soporte.datos_cliente', 'Ver el nombre del cliente en soporte'
+  UNION ALL SELECT 'ventas.anular', 'Anular ventas'
   UNION ALL SELECT 'ventas.consultar', 'Consultar ventas'
   UNION ALL SELECT 'ventas.costos.consultar', 'Ver costos en el detalle de ventas'
   UNION ALL SELECT 'ventas.registrar', 'Registrar ventas presenciales'
@@ -96,7 +97,7 @@ JOIN permisos p ON p.codigo IN (
   'pagos.consultar','pagos.datos_cliente','pagos.verificar','pedidos.cancelar','pedidos.confirmar','pedidos.consultar',
   'pedidos.entregar','pedidos.preparar','productos.costo.modificar','productos.crear','reportes.consultar','reportes.exportar',
   'roles.permisos.configurar','roles.permisos.modificar','soporte.atender','soporte.consultar','soporte.datos_cliente',
-  'ventas.consultar','ventas.costos.consultar','ventas.registrar'
+  'ventas.anular','ventas.consultar','ventas.costos.consultar','ventas.registrar'
 )
 WHERE r.nombre = 'Administrador'
   AND NOT EXISTS (SELECT 1 FROM rol_permisos rp WHERE rp.id_rol = r.id_rol AND rp.id_permiso = p.id_permiso);

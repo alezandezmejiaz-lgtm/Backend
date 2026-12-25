@@ -20,7 +20,7 @@ const CLAVE_ADMIN = 'clave-admin-ficticia';
 const CLAVE_USUARIO = 'clave-usuario-ficticia';
 const RUTA = '/api/admin/ventas';
 const CLAVE_IDEMPOTENCIA = 'venta-ficticia-0123456789';
-const CODIGOS = [...PERMISOS_CARGA, PERMISOS_VENTAS.registrar, PERMISOS_VENTAS.consultar, PERMISOS_VENTAS.costos];
+const CODIGOS = [...PERMISOS_CARGA, PERMISOS_VENTAS.registrar, PERMISOS_VENTAS.consultar, PERMISOS_VENTAS.costos, PERMISOS_VENTAS.anular];
 const INSTANTE = new Date(INICIO * 1000);
 const cuerpoVenta = (cambios = {}) => ({ lineas: [{ id_producto: '10', cantidad: 2 }, { id_producto: '20', cantidad: 1 }], edad_verificada: true, metodo_pago: 'efectivo', ...cambios });
 
@@ -88,6 +88,20 @@ function crearVentasDoble({ catalogo = catalogoBase(), ventas = [], detalles = [
       const v = ventas.find((x) => x.id_venta === idVenta);
       if (v === undefined) return null;
       return { id_venta: v.id_venta, numero_venta: v.numero_venta, fecha: v.fecha, origen: v.id_pedido === null ? 'presencial' : 'pedido', estado: v.estado, total: v.total, lineas: detalles.filter((d) => d.id_venta === idVenta).map((d) => ({ id_producto: d.id_producto, cantidad: d.cantidad, precio_unitario: d.precio_unitario, subtotal: d.subtotal, iva_monto: d.iva_monto ?? null, ...(conCosto ? { costo_unitario: d.costo_unitario ?? null } : {}) })) };
+    },
+    async bloquearVenta(idVenta) {
+      const v = ventas.find((x) => x.id_venta === idVenta);
+      return v === undefined ? null : { id_venta: v.id_venta, id_pedido: v.id_pedido, numero_venta: v.numero_venta, estado: v.estado, total: v.total };
+    },
+    async leerLineasVenta(idVenta) {
+      return detalles.filter((d) => d.id_venta === idVenta).map((d) => ({ id_producto: d.id_producto, cantidad: d.cantidad }));
+    },
+    async anularVenta({ idVenta }, t) {
+      const v = ventas.find((x) => x.id_venta === idVenta && x.estado === 'registrada');
+      if (v === undefined) return 0;
+      v.estado = 'anulada';
+      t.deshacer.push(() => { v.estado = 'registrada'; });
+      return 1;
     },
     async listarVentas({ inicio, fin, origen, estado: estadoVenta, pagina, limite }) {
       if (fallos.lectura) throw new ErrorVentasRepository('consulta_fallida');
@@ -263,7 +277,7 @@ test('validaciones del cuerpo cerrado: líneas de 1 a 30 con productos distintos
   assert.equal((await m.pedir('POST', RUTA, { token, cuerpo: cuerpoVenta({ lineas: treinta.map((l) => ({ ...l, cantidad: 999 })) }) })).estado, 409);
 });
 
-test('autenticación y rutas: 401 sin credencial, token inválido o de Usuario en las tres rutas; sin repositorio de ventas las rutas no existen; no hay anulación, edición ni borrado', async (t) => {
+test('autenticación y rutas: 401 sin credencial, token inválido o de Usuario en las tres rutas; sin repositorio de ventas las rutas no existen; no hay edición ni borrado y la anulación solo existe como POST /:id/anulacion', async (t) => {
   const m = await montar(t);
   const token = await m.sesionAdmin();
   const usuario = await m.sesionUsuario();
@@ -271,10 +285,13 @@ test('autenticación y rutas: 401 sin credencial, token inválido o de Usuario e
     for (const [metodo, ruta, cuerpo] of [['GET', RUTA], ['GET', `${RUTA}/1`], ['POST', RUTA, cuerpoVenta()]]) assert.deepEqual(resumen(await m.pedir(metodo, ruta, { token: t401, cuerpo })), error(401, 'sesion_no_valida'), `${metodo} ${ruta}`);
   }
   assert.deepEqual(resumen(await m.pedir('POST', RUTA, { crudo: '{no-json' })), error(401, 'sesion_no_valida'));
-  for (const [metodo, ruta] of [['PUT', `${RUTA}/1`], ['PATCH', `${RUTA}/1`], ['DELETE', `${RUTA}/1`], ['POST', `${RUTA}/1/anulacion`], ['POST', `${RUTA}/1`], ['PUT', RUTA], ['DELETE', RUTA]]) assert.equal((await m.pedir(metodo, ruta, { token, cuerpo: metodo === 'GET' ? undefined : {} })).estado, 404, `${metodo} ${ruta}`);
+  for (const [metodo, ruta] of [['PUT', `${RUTA}/1`], ['PATCH', `${RUTA}/1`], ['DELETE', `${RUTA}/1`], ['POST', `${RUTA}/1/anulaciones`], ['GET', `${RUTA}/1/anulacion`], ['POST', `${RUTA}/1`], ['PUT', RUTA], ['DELETE', RUTA]]) assert.equal((await m.pedir(metodo, ruta, { token, cuerpo: metodo === 'GET' ? undefined : {} })).estado, 404, `${metodo} ${ruta}`);
+  assert.deepEqual(resumen(await m.pedir('POST', `${RUTA}/1/anulacion`, { token: undefined, cuerpo: { motivo: 'x' } })), error(401, 'sesion_no_valida'));
+  assert.deepEqual(resumen(await m.pedir('POST', `${RUTA}/1/anulacion`, { token: usuario, cuerpo: { motivo: 'x' } })), error(401, 'sesion_no_valida'));
+  assert.deepEqual(resumen(await m.pedir('POST', `${RUTA}/999/anulacion`, { token, cuerpo: { motivo: 'x' } })), error(404, 'no_encontrado'));
   const sin = await montar(t, { conVentas: false });
   const tokenSin = await sin.sesionAdmin();
-  for (const [metodo, ruta, cuerpo] of [['GET', RUTA], ['GET', `${RUTA}/1`], ['POST', RUTA, cuerpoVenta()]]) assert.equal((await sin.pedir(metodo, ruta, { token: tokenSin, cuerpo })).estado, 404, `${metodo} ${ruta}`);
+  for (const [metodo, ruta, cuerpo] of [['GET', RUTA], ['GET', `${RUTA}/1`], ['POST', RUTA, cuerpoVenta()], ['POST', `${RUTA}/1/anulacion`, { motivo: 'x' }]]) assert.equal((await sin.pedir(metodo, ruta, { token: tokenSin, cuerpo })).estado, 404, `${metodo} ${ruta}`);
 });
 
 test('idempotencia: la misma clave devuelve la misma venta sin duplicar venta, detalles, pago, movimientos, stock ni auditoría; con otro cuerpo da 409', async (t) => {

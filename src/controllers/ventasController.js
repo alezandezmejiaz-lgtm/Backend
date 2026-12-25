@@ -27,6 +27,7 @@ export function crearVentasController({ sesion, ventas }) {
     },
     listarVentas: manejar((req, actor) => ventas.listarVentas(actor, req.query)),
     obtenerVenta: manejar((req, actor) => ventas.obtenerVenta(actor, req.params.id)),
+    anularVenta: manejar((req, actor) => ventas.anularVenta(actor, req.params.id, req.body, req.get('Idempotency-Key'))),
     registrarVenta: manejar((req, actor) => ventas.registrarVenta(actor, req.body, req.get('Idempotency-Key')), (cuerpo) => (cuerpo.repetida ? 200 : 201))
   });
 }

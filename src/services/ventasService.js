@@ -6,7 +6,7 @@ import { estaAbierto, interpretarConfiguracionNegocio } from '../utils/horarioNe
 import { diaEcuadorDe, ivaDeLinea, tarifaACentesimas } from '../utils/iva.js';
 import { leerMes, mesActualEcuador } from '../utils/mesCalendario.js';
 
-export const PERMISOS_VENTAS = Object.freeze({ registrar: 'ventas.registrar', consultar: 'ventas.consultar', costos: 'ventas.costos.consultar' });
+export const PERMISOS_VENTAS = Object.freeze({ registrar: 'ventas.registrar', consultar: 'ventas.consultar', costos: 'ventas.costos.consultar', anular: 'ventas.anular' });
 
 const ACCION_VENTA = 'registrar_venta';
 const MAXIMO_LINEAS = 30;
@@ -18,7 +18,10 @@ const FORMATO_PAGINA = /^[1-9][0-9]{0,8}$/;
 const FORMATO_LIMITE = /^[0-9]{1,3}$/;
 const ORIGENES = Object.freeze(['pedido', 'presencial']);
 const ESTADOS = Object.freeze(['registrada', 'anulada']);
-const OPERACIONES_VENTAS = ['leerConfiguracionNegocio', 'leerProductoParaVenta', 'crearVenta', 'crearDetalles', 'crearPago', 'leerVenta', 'listarVentas'];
+const OPERACIONES_VENTAS = ['leerConfiguracionNegocio', 'leerProductoParaVenta', 'crearVenta', 'crearDetalles', 'crearPago', 'leerVenta', 'listarVentas', 'bloquearVenta', 'leerLineasVenta', 'anularVenta'];
+const ACCION_ANULACION = 'anular_venta';
+const MAXIMO_MOTIVO = 255;
+const CONTROL = /\p{Cc}/u;
 const OPERACIONES_INVENTARIO = ['bloquearInventario', 'actualizarStock', 'crearMovimiento', 'buscarPorClave'];
 
 const invalida = () => new ErrorAdministracion(400, 'entrada_invalida');
@@ -57,6 +60,14 @@ function leerCuerpoVenta(cuerpo) {
   const lineas = cuerpo.lineas.map(leerLinea);
   if (new Set(lineas.map((l) => l.id_producto)).size !== lineas.length) throw invalida();
   return { lineas: lineas.sort((a, b) => compararIds(a.id_producto, b.id_producto)), edadVerificada: cuerpo.edad_verificada === true };
+}
+
+function leerMotivo(cuerpo) {
+  const claves = clavesDe(cuerpo);
+  if (claves === null || claves.length !== 1 || claves[0] !== 'motivo') throw invalida();
+  const { motivo } = cuerpo;
+  if (typeof motivo !== 'string' || !motivo.isWellFormed() || CONTROL.test(motivo) || motivo.trim() === '' || Array.from(motivo.trim()).length > MAXIMO_MOTIVO) throw invalida();
+  return motivo.trim();
 }
 
 function leerConsultaVentas(consulta) {
@@ -231,5 +242,47 @@ export function crearVentasService({ repositorio, inventario, leerTarifaIva, aut
     return { venta };
   }
 
-  return Object.freeze({ registrarVenta, listarVentas, obtenerVenta });
+  async function anularVenta(actor, idVenta, cuerpo, claveIdempotencia) {
+    exigirActor(actor);
+    if (!esIdentificadorValido(idVenta)) throw invalida();
+    const motivo = leerMotivo(cuerpo);
+    if (claveIdempotencia !== undefined && !(typeof claveIdempotencia === 'string' && FORMATO_CLAVE.test(claveIdempotencia))) throw invalida();
+    await autorizarPermisos(actor, [PERMISOS_VENTAS.anular]);
+    const claveHuella = claveIdempotencia === undefined ? undefined : huella(claveIdempotencia);
+    const cuerpoHuella = huella(JSON.stringify([idVenta, motivo]));
+    return transaccionar(async (t) => {
+      const fecha = instante();
+      const venta = await repositorio.bloquearVenta(idVenta, t);
+      if (venta === null) throw new ErrorAdministracion(404, 'no_encontrado');
+      const presencial = venta.id_pedido === null;
+      const respuesta = (idempotente, stockDevuelto) => ({ id_venta: venta.id_venta, numero_venta: venta.numero_venta, estado: 'anulada', origen: presencial ? 'presencial' : 'pedido', stock_devuelto: stockDevuelto, idempotente });
+      if (claveHuella !== undefined) {
+        const previo = await inventario.buscarPorClave({ idUsuario: actor.id_usuario, accion: ACCION_ANULACION, huella: claveHuella }, t);
+        if (previo !== null && previo.cuerpo_huella !== cuerpoHuella) throw new ErrorAdministracion(409, 'clave_idempotencia_reutilizada');
+      }
+      if (venta.estado === 'anulada') return respuesta(true, presencial);
+      if (venta.estado !== 'registrada') throw new ErrorAdministracion(409, 'venta_no_anulable');
+      const cantidades = new Map();
+      if (presencial) {
+        for (const linea of await repositorio.leerLineasVenta(idVenta, t)) cantidades.set(linea.id_producto, (cantidades.get(linea.id_producto) ?? 0) + linea.cantidad);
+      }
+      const productos = [...cantidades].sort(([a], [b]) => compararIds(a, b));
+      for (const [idProducto] of productos) {
+        if ((await inventario.bloquearInventario(idProducto, t)) === null) throw noDisponible();
+      }
+      if ((await repositorio.anularVenta({ idVenta, fecha }, t)) !== 1) throw new ErrorAdministracion(409, 'estado_cambiado');
+      for (const [idProducto, cantidad] of productos) {
+        if ((await inventario.actualizarStock({ idProducto, cambio: cantidad, fecha }, t)) !== 1) throw new ErrorAdministracion(409, 'stock_maximo_excedido');
+      }
+      for (const [idProducto, cantidad] of productos) {
+        await inventario.crearMovimiento({ id_producto: idProducto, id_usuario: actor.id_usuario, tipo: 'reversion', cantidad_cambio: cantidad, motivo: 'anulacion', referencia_tipo: 'venta', referencia_id: idVenta, fecha }, t);
+      }
+      const detalle = { resultado: 'exito', id_venta: idVenta, numero_venta: venta.numero_venta, origen: presencial ? 'presencial' : 'pedido', stock_devuelto: presencial, con_motivo: true, productos: productos.map(([id_producto, cantidad]) => ({ id_producto, cantidad })) };
+      if (claveHuella !== undefined) Object.assign(detalle, { clave_huella: claveHuella, cuerpo_huella: cuerpoHuella });
+      await crearAuditoria({ id_usuario: actor.id_usuario, accion: ACCION_ANULACION, entidad: 'ventas', id_registro: idVenta, fecha, detalle, created_at: fecha, updated_at: fecha }, t);
+      return respuesta(false, presencial);
+    });
+  }
+
+  return Object.freeze({ registrarVenta, listarVentas, obtenerVenta, anularVenta });
 }
