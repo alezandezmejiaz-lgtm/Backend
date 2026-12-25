@@ -325,6 +325,22 @@ test('un push que falla o que no existe no revierte ni cambia la respuesta', asy
   assert.equal((await sinPush.iniciarPreparacion(ACTOR, '5')).pedido.estado, 'en_preparacion');
 });
 
+test('con puerto de ventas solo la entrega crea la venta del pedido; preparación y listo no lo invocan', async () => {
+  const llamadas = [];
+  const repositorioVentas = {
+    existeVentaDePedido: async () => { llamadas.push('existe'); return null; },
+    leerLineasPedido: async () => [{ id_producto: '1', cantidad: 1, precio_unitario: '1.00', subtotal: '1.00', costo_unitario: null, iva_tarifa: null, iva_monto: null }],
+    crearVenta: async (datos) => { llamadas.push(['venta', datos.idPedido, datos.idUsuarioRegistro, datos.total]); return { id_venta: '1' }; },
+    crearDetalles: async () => { llamadas.push('detalles'); return 1; }
+  };
+  const preparacion = montarServicio({ estado: 'confirmado' }, { extra: { repositorioVentas } });
+  await preparacion.servicio.iniciarPreparacion(ACTOR, '5', undefined);
+  assert.deepEqual(llamadas, []);
+  const entrega = montarServicio({ estado: 'preparado', pago: { ...pagoBase(), estado: 'confirmado' } }, { extra: { repositorioVentas } });
+  await entrega.servicio.entregar(ACTOR, '5', ENTREGA);
+  assert.deepEqual(llamadas, ['existe', ['venta', '5', '1', '26.00'], 'detalles']);
+});
+
 test('dependencias incompletas o mal tipadas lanzan TypeError y el repositorio de pagos valida sus argumentos', async () => {
   const base = montarServicio();
   const completo = { repositorio: base.almacen.repositorio, repositorioPagos: base.almacen.repositorioPagos, autorizarPermisos: async () => [], enTransaccion: base.almacen.enTransaccion, ahoraSegundos: () => 1 };
@@ -332,6 +348,7 @@ test('dependencias incompletas o mal tipadas lanzan TypeError y el repositorio d
   assert.throws(() => crearGestionPedidoService({ ...completo, repositorioPagos: {} }), TypeError);
   assert.throws(() => crearGestionPedidoService({ ...completo, maximoIntentos: 0 }), TypeError);
   assert.throws(() => crearGestionPedidoService({ ...completo, notificarPush: 'x' }), TypeError);
+  assert.throws(() => crearGestionPedidoService({ ...completo, repositorioVentas: {} }), TypeError);
   assert.throws(() => crearPedidoGestionRepository({}), TypeError);
   const llamadas = [];
   const repositorio = crearPedidoGestionRepository({ pagoModel: { update: async (valores, opciones) => { llamadas.push([valores, opciones]); return [1]; } } });

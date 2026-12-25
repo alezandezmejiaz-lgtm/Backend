@@ -8,6 +8,7 @@ const INTENTOS_PROVISIONALES = 3;
 const MAXIMO_MOTIVO = 255;
 const CONTROL = /\p{Cc}/u;
 const OPERACIONES_PEDIDOS = ['bloquearPedido', 'leerPagoPedido', 'actualizarEstadoPedido', 'crearHistorial', 'crearAuditoria', 'crearNotificaciones'];
+const OPERACIONES_VENTAS = ['existeVentaDePedido', 'leerLineasPedido', 'crearVenta', 'crearDetalles'];
 const ERRNO_REINTENTABLES = [1213, 1205];
 const TRANSICIONES = Object.freeze({
   preparacion: { origen: 'confirmado', destino: 'en_preparacion', permiso: PERMISOS_GESTION_PEDIDO.preparar, accion: 'iniciar_preparacion', titulo: 'Pedido en preparación', tipo: 'pedido_en_preparacion' },
@@ -63,12 +64,13 @@ function validarIncidencia(idPedido, cuerpo) {
 
 const clasificarReintento = (error) => ['interbloqueo', 'espera_bloqueo'].includes(error?.codigo) || [error?.original?.errno, error?.parent?.errno, error?.errno].some((errno) => ERRNO_REINTENTABLES.includes(errno));
 
-export function crearGestionPedidoService({ repositorio, repositorioPagos, autorizarPermisos, enTransaccion, ahoraSegundos, notificarPush, maximoIntentos = INTENTOS_PROVISIONALES, esperar = esperarReal, aleatorio = Math.random } = {}) {
+export function crearGestionPedidoService({ repositorio, repositorioPagos, repositorioVentas, autorizarPermisos, enTransaccion, ahoraSegundos, notificarPush, maximoIntentos = INTENTOS_PROVISIONALES, esperar = esperarReal, aleatorio = Math.random } = {}) {
   const completo = OPERACIONES_PEDIDOS.every((nombre) => typeof repositorio?.[nombre] === 'function')
     && typeof repositorioPagos?.confirmarPagoEfectivo === 'function'
     && [autorizarPermisos, enTransaccion, ahoraSegundos, esperar, aleatorio].every((operacion) => typeof operacion === 'function')
     && Number.isSafeInteger(maximoIntentos) && maximoIntentos >= 1 && maximoIntentos <= 10
-    && (notificarPush === undefined || typeof notificarPush === 'function');
+    && (notificarPush === undefined || typeof notificarPush === 'function')
+    && (repositorioVentas === undefined || OPERACIONES_VENTAS.every((nombre) => typeof repositorioVentas[nombre] === 'function'));
   if (!completo) throw new TypeError('Dependencias de gestión de pedidos incompletas.');
 
   function leerReloj() {
@@ -104,6 +106,14 @@ export function crearGestionPedidoService({ repositorio, repositorioPagos, autor
     return { pedido, pago };
   }
 
+  async function crearVentaAsociada(t, pedido, idAdministrador, fecha) {
+    if ((await repositorioVentas.existeVentaDePedido(pedido.id_pedido, t)) !== null) return;
+    const lineas = await repositorioVentas.leerLineasPedido(pedido.id_pedido, t);
+    if (lineas.length === 0) throw indisponible();
+    const { id_venta: idVenta } = await repositorioVentas.crearVenta({ idPedido: pedido.id_pedido, idUsuarioRegistro: idAdministrador, numeroVenta: `VTA-${pedido.codigo}`.slice(0, 40), fecha, total: pedido.total }, t);
+    await repositorioVentas.crearDetalles({ idVenta, lineas, fecha }, t);
+  }
+
   async function transicionar(t, tiempo, nombre, datos, idAdministrador) {
     const regla = TRANSICIONES[nombre];
     const { pedido, pago } = await leerPedidoYPago(t, datos.idPedido);
@@ -120,6 +130,7 @@ export function crearGestionPedidoService({ repositorio, repositorioPagos, autor
       motivo = 'pago_efectivo_confirmado';
     }
     if ((await repositorio.actualizarEstadoPedido(datos.idPedido, regla.origen, regla.destino, fecha, t)) !== 1) throw new ErrorPedido(409, 'estado_cambiado');
+    if (nombre === 'entrega' && repositorioVentas !== undefined) await crearVentaAsociada(t, pedido, idAdministrador, fecha);
     await repositorio.crearHistorial({ id_pedido: datos.idPedido, id_usuario: idAdministrador, estado_anterior: regla.origen, estado_nuevo: regla.destino, motivo, fecha_cambio: fecha, created_at: fecha, updated_at: fecha }, t);
     const detalle = { estado_anterior: regla.origen, estado_nuevo: regla.destino, ...(motivo === null ? {} : { pago_confirmado: true }) };
     await repositorio.crearAuditoria({ id_usuario: idAdministrador, accion: regla.accion, entidad: 'pedidos', id_registro: datos.idPedido, fecha, detalle, created_at: fecha, updated_at: fecha }, t);
