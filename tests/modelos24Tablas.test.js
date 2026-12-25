@@ -10,6 +10,7 @@ import { definirModelosCatalogo } from '../src/models/catalogoModels.js';
 import { definirModelosCuenta } from '../src/models/index.js';
 import { definirMovimientoInventarioModel } from '../src/models/movimientoInventarioModel.js';
 import { definirModelosPedido } from '../src/models/pedidoModels.js';
+import { definirModelosSoporte } from '../src/models/soporteModels.js';
 
 const leer = (ruta) => readFile(new URL(ruta, import.meta.url), 'utf8');
 const normalizar = (texto) => texto.replace(/\r\n/g, '\n');
@@ -133,6 +134,38 @@ test('el arranque registra los modelos nuevos sin abrir conexión ni ejecutar co
     assert.equal(sequelize.models.PedidoDetalle.rawAttributes.iva_monto.allowNull, true);
     const arranque = await leer('../scripts/arranqueServidor.js');
     assert.equal(/\.sync\(|migraciones|esquema-24/.test(arranque), false);
+  } finally {
+    await sinPersistencia(sequelize);
+  }
+});
+
+test('soporte: los modelos de solicitudes_soporte y respuestas_soporte reflejan el esquema aprobado, sin ENUM nuevos, sin alterar las asociaciones existentes y registrados por el arranque', async () => {
+  const sequelize = instanciaSinConexion();
+  try {
+    const catalogo = definirModelosCatalogo({ sequelize, DataTypes });
+    const cuentas = definirModelosCuenta({ sequelize, DataTypes });
+    const pedidos = definirModelosPedido({ sequelize, DataTypes });
+    const antes = [Object.keys(cuentas.usuarioModel.associations), Object.keys(pedidos.pedidoModel.associations)];
+    assert.throws(() => definirModelosSoporte(), TypeError);
+    assert.throws(() => definirModelosSoporte({ sequelize, DataTypes, usuarioModel: cuentas.usuarioModel }), TypeError);
+    const soporte = definirModelosSoporte({ sequelize, DataTypes, usuarioModel: cuentas.usuarioModel, pedidoModel: pedidos.pedidoModel });
+    assert.deepEqual(Object.keys(soporte), ['solicitudSoporteModel', 'respuestaSoporteModel']);
+    assert.equal(Object.isFrozen(soporte), true);
+    assert.deepEqual(columnas(soporte.solicitudSoporteModel), { id_solicitud: 'BIGINT', id_usuario: 'BIGINT', id_pedido: 'BIGINT NULL', asunto: 'VARCHAR(150)', descripcion: 'TEXT', estado: "ENUM('pendiente','en_atencion','resuelta')", id_asignado: 'BIGINT NULL', created_at: 'DATETIME NULL', updated_at: 'DATETIME NULL' });
+    assert.deepEqual(columnas(soporte.respuestaSoporteModel), { id_respuesta: 'BIGINT', id_solicitud: 'BIGINT', id_usuario: 'BIGINT', mensaje: 'TEXT', fecha: 'DATETIME', created_at: 'DATETIME NULL', updated_at: 'DATETIME NULL' });
+    assert.deepEqual([soporte.solicitudSoporteModel.getTableName(), soporte.respuestaSoporteModel.getTableName(), soporte.solicitudSoporteModel.options.timestamps, soporte.respuestaSoporteModel.options.freezeTableName], ['solicitudes_soporte', 'respuestas_soporte', false, true]);
+    assert.equal(soporte.solicitudSoporteModel.rawAttributes.estado.defaultValue, 'pendiente');
+    const resumen = (modelo) => Object.fromEntries(Object.entries(modelo.associations).map(([alias, asociacion]) => [alias, [asociacion.associationType, asociacion.target.name, asociacion.foreignKey, asociacion.options.onDelete, asociacion.options.onUpdate]]));
+    assert.deepEqual(resumen(soporte.solicitudSoporteModel), { titular: ['BelongsTo', 'Usuario', 'id_usuario', 'NO ACTION', 'NO ACTION'], asignado: ['BelongsTo', 'Usuario', 'id_asignado', 'NO ACTION', 'NO ACTION'], pedido: ['BelongsTo', 'Pedido', 'id_pedido', 'NO ACTION', 'NO ACTION'], respuestas: ['HasMany', 'RespuestaSoporte', 'id_solicitud', 'NO ACTION', 'NO ACTION'] });
+    assert.deepEqual(resumen(soporte.respuestaSoporteModel), { solicitud: ['BelongsTo', 'SolicitudSoporte', 'id_solicitud', 'NO ACTION', 'NO ACTION'], autor: ['BelongsTo', 'Usuario', 'id_usuario', 'NO ACTION', 'NO ACTION'] });
+    assert.deepEqual([Object.keys(cuentas.usuarioModel.associations), Object.keys(pedidos.pedidoModel.associations)], antes);
+    assert.deepEqual(Object.keys(catalogo.productoModel.associations).sort(), ['categoria', 'inventario']);
+    const esquema = sinComentarios(normalizar(await leer('../db/esquema/esquema-24-tablas.sql')));
+    assert.match(esquema, /CREATE TABLE IF NOT EXISTS solicitudes_soporte \( id_solicitud BIGINT AUTO_INCREMENT PRIMARY KEY, id_usuario BIGINT NOT NULL,\nid_pedido BIGINT NULL,\nasunto VARCHAR\(150\) NOT NULL,\ndescripcion TEXT NOT NULL, estado ENUM\(\n'pendiente', 'en_atencion', 'resuelta'\n\) NOT NULL DEFAULT 'pendiente', id_asignado BIGINT NULL/);
+    assert.match(esquema, /CREATE TABLE IF NOT EXISTS respuestas_soporte \( id_respuesta BIGINT AUTO_INCREMENT PRIMARY KEY, id_solicitud BIGINT NOT NULL,\nid_usuario BIGINT NOT NULL, mensaje TEXT NOT NULL, fecha DATETIME NOT NULL,/);
+    assert.equal((esquema.match(/ENUM\(/g) ?? []).length, 8);
+    await construirOpcionesComposicion({ sequelize, entorno: {} });
+    for (const nombre of ['SolicitudSoporte', 'RespuestaSoporte']) assert.equal(Object.hasOwn(sequelize.models, nombre), true, nombre);
   } finally {
     await sinPersistencia(sequelize);
   }

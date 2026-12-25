@@ -403,7 +403,7 @@ test('voz fuera de dominio: se contabiliza la transcripción, no se genera nada 
   assert.equal(/luis|delgado/.test(JSON.stringify(fuera.libro.filas)), false);
   const soporte = await montar(t, { transcriptor: crearTranscriptor({ texto: 'a que hora abren' }) });
   const derivada = await voz(soporte, await soporte.usuario(), 'aac-003');
-  assert.deepEqual([derivada.estado, derivada.cuerpo], [200, { respuesta: TEXTO_DERIVACION, asistente: 'aac-003', origen: 'sistema' }]);
+  assert.deepEqual([derivada.estado, derivada.cuerpo], [200, { respuesta: TEXTO_DERIVACION, asistente: 'aac-003', origen: 'sistema', derivacion: { tipo: 'soporte', accion: 'crear_solicitud' } }]);
   assert.equal(soporte.generador.llamadas.length, 0);
   assert.equal(soporte.libro.por('ia_consumo').length, 1);
 });

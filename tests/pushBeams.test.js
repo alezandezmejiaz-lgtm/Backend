@@ -235,6 +235,17 @@ test('publicación: publishToUsers con los identificadores opacos del rol del av
   assert.equal(TIEMPO_MAXIMO_PUSH_MS, 5000);
 });
 
+test('avisos de soporte: soporte_nueva va a los administradores, soporte_respuesta y soporte_resuelta al titular, con el texto del tipo y sin código ni contenido de la solicitud', async () => {
+  const { crearCliente, llamadas } = crearClienteFalso();
+  const push = crearPushBeams({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS, crearCliente });
+  await push.notificar({ tipo: 'soporte_nueva', destinatarios: ['1', '2'] });
+  await push.notificar({ tipo: 'soporte_respuesta', destinatarios: ['7'] });
+  await push.notificar({ tipo: 'soporte_resuelta', destinatarios: ['7'] });
+  assert.deepEqual(llamadas.publicaciones.map((p) => p.usuarios), [[esperado('Administrador', '1'), esperado('Administrador', '2')], [esperado('Usuario', '7')], [esperado('Usuario', '7')]]);
+  assert.deepEqual(llamadas.publicaciones.map((p) => p.carga.web.notification.body), ['Solicitud de soporte nueva', 'Respuesta de soporte', 'Solicitud de soporte resuelta']);
+  assert.equal(/asunto|descripcion|mensaje/i.test(JSON.stringify(llamadas.publicaciones.map((p) => p.carga))), false);
+});
+
 test('un fallo del proveedor o un tiempo agotado se tragan, se cuentan y nunca rechazan ni dejan temporizadores; el evento técnico no lleva datos', async () => {
   const eventos = [];
   const fallo = crearClienteFalso({ falla: true });

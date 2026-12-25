@@ -189,7 +189,7 @@ export function crearAsistentesService({ proveedores, clasificador = clasificarP
     const conModalidad = (datos) => (modalidad === 'texto' ? datos : { ...datos, modalidad });
     if (asistente === 'aac-003') {
       await evento(conModalidad({ idUsuario, asistente, resultado: 'derivada_soporte' }));
-      return sistema(TEXTO_DERIVACION, asistente);
+      return { ...sistema(TEXTO_DERIVACION, asistente), derivacion: { tipo: 'soporte', accion: 'crear_solicitud' } };
     }
     if (generador === undefined || presupuesto === undefined) throw new ErrorAdministracion(503, 'asistente_no_configurado');
     let contexto;

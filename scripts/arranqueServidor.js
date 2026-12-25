@@ -81,6 +81,8 @@ import { crearIvaCostosRepository } from '../src/repositories/ivaCostosRepositor
 import { crearGastosRepository } from '../src/repositories/gastosRepository.js';
 import { crearVentasRepository } from '../src/repositories/ventasRepository.js';
 import { crearPushBeamsDesdeEntorno } from '../src/services/pushBeamsService.js';
+import { definirModelosSoporte } from '../src/models/soporteModels.js';
+import { crearSoporteRepository } from '../src/repositories/soporteRepository.js';
 import { crearPresupuestoAsistentesRepository } from '../src/repositories/presupuestoAsistentesRepository.js';
 import { crearLimitePorUsuario, crearPresupuestoAsistentesService } from '../src/services/presupuestoAsistentesService.js';
 import { crearCatalogoPublicoRepository } from '../src/repositories/catalogoPublicoRepository.js';
@@ -382,6 +384,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   // Modelo de movimientos, definido una sola vez y compartido por las altas y la confirmacion de pedidos (TSK-088).
   const movimientoModel = definirMovimientoInventarioModel(sequelize, DataTypes);
   definirModelos24Tablas({ sequelize, DataTypes, productoModel: modelos.productoModel, movimientoModel, usuarioModel: cuentas.usuarioModel });
+  definirModelosSoporte({ sequelize, DataTypes, usuarioModel: cuentas.usuarioModel, pedidoModel: modelosPedido.pedidoModel });
   // Repositorio de pedidos con los modelos de cuenta, rol, producto, categoria, inventario y movimientos ya definidos; Sequelize aporta el literal y el operador del UPDATE condicionado.
   const pedidoRepository = crearPedidoRepository({ ...modelosPedido, comprobantePagoModel: definirComprobantePagoModel(sequelize, DataTypes), auditoriaModel, usuarioModel: cuentas.usuarioModel, rolModel: cuentas.rolModel, productoModel: modelos.productoModel, categoriaModel: modelos.categoriaModel, inventarioModel: modelos.inventarioModel, movimientoModel, crearLiteral: Sequelize.literal, operadorMayorOIgual: Op.gte });
   // Repositorio de consulta de pedidos: modelos de pedidos y de cuentas/productos ya definidos; Sequelize aporta los operadores LIKE y OR.
@@ -413,7 +416,8 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     notificaciones: crearNotificacionesRepository({ sequelize }),
     ivaCostos: crearIvaCostosRepository({ sequelize }),
     gastos: crearGastosRepository({ sequelize }),
-    ventas: crearVentasRepository({ sequelize })
+    ventas: crearVentasRepository({ sequelize }),
+    soporte: crearSoporteRepository({ sequelize })
   };
   // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
   const configuracionCotizacion = leerConfiguracionCotizacion(entorno);

@@ -13,7 +13,7 @@ const FORMATO_INSTANCIA = /^[A-Za-z0-9-]{1,100}$/;
 const FORMATO_CODIGO = /^[A-Za-z0-9_-]{1,40}$/;
 const MAXIMO_DESTINATARIOS = 100;
 const ROLES = Object.freeze({ Usuario: 'u', Administrador: 'a' });
-const TIPOS_ADMINISTRADOR = Object.freeze(['pedido_nuevo']);
+const TIPOS_ADMINISTRADOR = Object.freeze(['pedido_nuevo', 'soporte_nueva']);
 const TEXTOS = Object.freeze({
   pedido_nuevo: 'Pedido nuevo',
   pedido_confirmado: 'Pedido confirmado',
@@ -23,7 +23,10 @@ const TEXTOS = Object.freeze({
   pedido_entregado: 'Pedido entregado',
   pago_confirmado: 'Pago confirmado',
   pago_rechazado: 'Pago rechazado',
-  incidencia_entrega: 'Incidencia en la entrega'
+  incidencia_entrega: 'Incidencia en la entrega',
+  soporte_nueva: 'Solicitud de soporte nueva',
+  soporte_respuesta: 'Respuesta de soporte',
+  soporte_resuelta: 'Solicitud de soporte resuelta'
 });
 const TEXTO_GENERICO = 'Tienes un aviso nuevo';
 const TIEMPO_AGOTADO = Symbol('tiempo_agotado');

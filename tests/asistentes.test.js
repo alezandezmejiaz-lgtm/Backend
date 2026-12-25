@@ -233,10 +233,13 @@ test('dominio estricto: personas, YouTube, redes, noticias y temas generales se 
 test('AAC-003: no hay contenido aprobado, así que deriva a soporte humano con origen sistema sin generar ni consumir presupuesto', async (t) => {
   const m = await montar(t);
   const r = await consultar(m, await m.usuario(), 'aac-003', '¿Un comprobante confirma mi pago? ¿Cuál es el horario de atención?');
-  assert.deepEqual(resumen(r), [200, { respuesta: TEXTO_DERIVACION, asistente: 'aac-003', origen: 'sistema' }]);
+  assert.deepEqual(resumen(r), [200, { respuesta: TEXTO_DERIVACION, asistente: 'aac-003', origen: 'sistema', derivacion: { tipo: 'soporte', accion: 'crear_solicitud' } }]);
   assert.deepEqual([m.generador.llamadas.length, m.presupuesto.estado.llamadas.length, m.contexto.llamadas.length], [0, 0, 0]);
+  assert.equal(/telefono|correo|whatsapp|@|\d{7}/i.test(JSON.stringify(r.cuerpo)), false);
   assert.deepEqual(m.eventos.map((e) => [e.asistente, e.resultado]), [['aac-003', 'derivada_soporte']]);
   assert.equal(JSON.stringify(r.cuerpo).includes('2211'), false);
+  const otros = await consultar(m, await m.usuario(), 'aac-001', 'precio del vino');
+  assert.equal(Object.hasOwn(otros.cuerpo, 'derivacion'), false);
 });
 
 test('sin generador o sin puerto de presupuesto: 503 asistente_no_configurado sin llamar a ninguna API ni consumir; lo fuera de dominio sigue en 409 y AAC-003 deriva', async (t) => {
