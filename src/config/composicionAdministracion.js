@@ -107,6 +107,8 @@ import { crearResolvedorOrigen, leerConfiguracionOrigen } from '../utils/origenC
 // TSK-116-C1: segmento de ruta que es un entero (con signo opcional), es decir, un identificador de cuenta, pedido o producto.
 const SEGMENTO_NUMERICO = /^[+-]?\d+$/;
 const SEGMENTO_SESION_VOZ = /^[0-9a-f]{32}$/;
+const ORIGENES_CORS_PREDETERMINADOS = Object.freeze(['https://localhost']);
+const FORMATO_ORIGEN_CORS = /^https?:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/;
 
 // TSK-116-C1: devuelve la ruta para el registro del servidor sustituyendo por ':id' cada segmento que sea un entero, incluso si llega codificado (%32).
 // Solo sustituye los segmentos enteros por ':id' y conserva los demas segmentos tal cual, por lo que NO garantiza que la ruta no contenga otros identificadores (por ejemplo, codigos o nombres en un segmento no numerico).
@@ -137,7 +139,8 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 // TSK-118: "repositorios.restablecimiento" es opcional (leerCuentaParaRestablecer, leerUltimaEmision y actualizarPasswordHash); con el se registran OP7 (POST /api/admin/cuentas/:id/codigo-restablecimiento, permiso cuentas.acceso.restablecer) y OP8 (POST /api/usuarios/restablecimiento) y "entorno" debe traer RESTABLECIMIENTO_CLAVE (minimo 32 caracteres Unicode, distinta de las demas claves); sin el repositorio las rutas no existen y la clave no se exige.
 // TSK-118: "restablecimiento" (parametro) es opcional y solo sustituye el reloj (ahoraSegundos) y el generador del nonce en pruebas.
 // TSK-114: "entorno" debe traer REVOCACION_CLAVE (minimo 32 caracteres Unicode); sin ella la composicion falla cerrada. "repositorios.identidades" debe exponer buscarHashPorId y "repositorios.altas" existeSesionCerrada.
-export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, asistentes, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, restablecimiento: opcionesRestablecimiento, ventas: opcionesVentas, presupuestoAsistentes, push, soporte: opcionesSoporte, entorno = process.env }) {
+export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, asistentes, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, restablecimiento: opcionesRestablecimiento, ventas: opcionesVentas, presupuestoAsistentes, push, soporte: opcionesSoporte, origenesCors = ORIGENES_CORS_PREDETERMINADOS, entorno = process.env }) {
+  if (!Array.isArray(origenesCors) || origenesCors.length < 1 || !origenesCors.every((origen) => typeof origen === 'string' && FORMATO_ORIGEN_CORS.test(origen))) throw new TypeError('Los origenes CORS deben ser una lista de origenes explicitos sin comodines.');
   // TSK-112: falla cerrada; sin CONFIAR_CLOUDFLARE='true' el origen es siempre la conexion directa y las cabeceras no se leen.
   const resolverOrigen = crearResolvedorOrigen(leerConfiguracionOrigen(entorno));
   // TSK-114: falla cerrada; sin REVOCACION_CLAVE valida no se compone la aplicacion. La clave solo vive en el calculador de huellas.
@@ -245,7 +248,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     // La respuesta depende del origen recibido.
     res.set('Vary', 'Origin');
     // Autoriza exclusivamente el origen de Capacitor.
-    if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': repositorios.perfilUsuario === undefined && repositorios.direcciones === undefined ? 'GET,POST,DELETE' : 'GET,POST,PUT,PATCH,DELETE', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
+    if (origenesCors.includes(req.headers.origin)) res.set({ 'Access-Control-Allow-Origin': req.headers.origin, 'Access-Control-Allow-Methods': repositorios.perfilUsuario === undefined && repositorios.direcciones === undefined ? 'GET,POST,DELETE' : 'GET,POST,PUT,PATCH,DELETE', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
     // La preflight termina sin cuerpo ni credenciales.
     if (req.method === 'OPTIONS') return res.set('Cache-Control', 'no-store').status(204).end();
     // Continua.
@@ -263,7 +266,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       // La respuesta depende del origen recibido.
       res.set('Vary', 'Origin');
       // Autoriza exclusivamente el origen de Capacitor; cotizaciones solo POST y pedidos los metodos registrados.
-      if (req.headers.origin === 'https://localhost') res.set({ 'Access-Control-Allow-Origin': 'https://localhost', 'Access-Control-Allow-Methods': req.baseUrl === '/api/pedidos' ? metodosPedidos : req.baseUrl === '/api/notificaciones' || req.baseUrl === '/api/soporte' ? 'GET,POST' : req.baseUrl === '/api/negocio' || req.baseUrl === '/api/categorias' || req.baseUrl === '/api/productos' || req.baseUrl === '/api/pagos' ? 'GET' : req.baseUrl === '/api/asistentes' ? 'POST,DELETE' : 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
+      if (origenesCors.includes(req.headers.origin)) res.set({ 'Access-Control-Allow-Origin': req.headers.origin, 'Access-Control-Allow-Methods': req.baseUrl === '/api/pedidos' ? metodosPedidos : req.baseUrl === '/api/notificaciones' || req.baseUrl === '/api/soporte' ? 'GET,POST' : req.baseUrl === '/api/negocio' || req.baseUrl === '/api/categorias' || req.baseUrl === '/api/productos' || req.baseUrl === '/api/pagos' ? 'GET' : req.baseUrl === '/api/asistentes' ? 'POST,DELETE' : 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
       // La preflight termina sin cuerpo ni credenciales.
       if (req.method === 'OPTIONS') return res.set('Cache-Control', 'no-store').status(204).end();
       // Continua.

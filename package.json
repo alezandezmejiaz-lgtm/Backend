@@ -6,6 +6,7 @@
     "private": "Impide publicar accidentalmente el paquete en un registro de npm.",
     "type": "Hace que Node interprete los archivos .js como modulos ES (import y export).",
     "scripts.test": "Ejecuta el probador integrado de Node sobre los archivos *.test.js.",
+    "scripts.integracion": "Arranque de integracion con la copia de prueba licoreria_prueba_copia (TSK-214): exige NODE_ENV=integracion y las variables INTEGRACION_MYSQL_*; no modifica dependencias.",
     "dependencies": "Versiones exactas, sin rangos; el archivo package-lock.json fija ademas la huella de cada paquete.",
     "dependencies.argon2": "Hash de contrasenas Argon2id (RNF-008) con binario precompilado; se instala sin ejecutar scripts (--ignore-scripts).",
     "dependencies.jose": "Firma y verificacion de JWT HS256 (RNF-010), sin dependencias transitivas.",
@@ -24,7 +25,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "integracion": "node scripts/arranqueIntegracion.js"
   },
   "dependencies": {
     "@pusher/push-notifications-server": "1.2.7",
