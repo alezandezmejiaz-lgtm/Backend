@@ -374,3 +374,28 @@ test('CORS: la ruta admite POST desde el origen de la app y no otros orígenes',
   assert.equal((await m.pedir('OPTIONS', RUTA('aac-001'), { origen: 'https://otro.example.test' })).cabeceras.get('access-control-allow-origin'), null);
   for (const metodo of ['GET', 'PUT', 'PATCH', 'DELETE']) assert.equal((await m.pedir(metodo, RUTA('aac-001'), { token: await m.usuario() })).estado, 404, metodo);
 });
+
+test('consultarVoz de aac-003 se rechaza con 503 asistente_no_configurado después de validar el audio y antes del límite, la reserva, la transcripción y la generación', async () => {
+  const llamadas = [];
+  const proveedores = { 'aac-001': async () => null, 'aac-002': async () => null, 'aac-003': async () => null };
+  const servicio = crearAsistentesService({
+    proveedores,
+    transcriptor: { transcribir: async () => { llamadas.push('transcribir'); return { texto: 'a que hora abren' }; } },
+    generador: { generar: async () => { llamadas.push('generar'); return { texto: 'x' }; } },
+    presupuesto: { reservar: async () => { llamadas.push('reservar'); return { reservado: true, id: 'x' }; }, conciliar: async () => { llamadas.push('conciliar'); }, liberar: async () => { llamadas.push('liberar'); } },
+    limitePorUsuario: async () => { llamadas.push('limite'); return { permitido: true }; },
+    registrarEvento: async () => { llamadas.push('evento'); }
+  });
+  const actor = { id_usuario: '7', rol: 'Usuario' };
+  const audio = { buffer: Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 7, 7, 7, 7]), duracionMs: 4000 };
+  await assert.rejects(servicio.consultarVoz(actor, 'aac-003', audio), { estado: 503, codigo: 'asistente_no_configurado' });
+  await assert.rejects(servicio.consultarVoz({ id_usuario: '1', rol: 'Administrador' }, 'aac-003', audio), { estado: 403, codigo: 'sin_permiso' });
+  await assert.rejects(servicio.consultarVoz({ id_usuario: '07', rol: 'Usuario' }, 'aac-003', audio), { estado: 401 });
+  await assert.rejects(servicio.consultarVoz(actor, 'aac-003', { ...audio, duracionMs: 60001 }), { estado: 422, codigo: 'duracion_excedida' });
+  await assert.rejects(servicio.consultarVoz(actor, 'aac-003', { buffer: Buffer.from('no es audio'), duracionMs: 1000 }), { estado: 415, codigo: 'tipo_audio_no_permitido' });
+  await assert.rejects(servicio.consultarVoz(actor, 'aac-003', { buffer: Buffer.alloc(0), duracionMs: 1000 }), { estado: 400, codigo: 'entrada_invalida' });
+  await assert.rejects(servicio.consultarVoz(actor, 'aac-009', audio), { estado: 400, codigo: 'entrada_invalida' });
+  assert.deepEqual(llamadas, []);
+  await assert.rejects(servicio.consultarVoz(actor, 'aac-001', audio), { estado: 409, codigo: 'fuera_de_dominio' });
+  assert.deepEqual(llamadas, ['limite', 'reservar', 'transcribir', 'conciliar', 'evento']);
+});

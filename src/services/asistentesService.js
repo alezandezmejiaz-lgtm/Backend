@@ -287,6 +287,7 @@ export function crearAsistentesService({ proveedores, clasificador = clasificarP
     const idUsuario = actor.id_usuario;
     if (!esIdentificadorValido(idUsuario)) throw new ErrorAdministracion(401, 'sesion_no_valida');
     validarAudio(audio);
+    if (asistente === 'aac-003') throw noConfigurado();
     await aplicarLimite(idUsuario);
     if (transcriptor === undefined || generador === undefined || presupuesto === undefined) throw new ErrorAdministracion(503, 'asistente_no_configurado');
     const modalidad = 'voz_grabada';
