@@ -198,6 +198,12 @@ export function crearConfirmacionPedidoService({ repositorio, enTransaccion, aho
     // Descuenta cada producto con UPDATE condicionado y exige una sola fila afectada.
     // Si la fila afectada no es exactamente una, el stock cambió y se revierte todo.
     await bloquearYDescontar({ repositorio, productos, fecha }, t);
+    if (typeof repositorio.leerCostoProducto === 'function' && typeof repositorio.fijarCostoDetalle === 'function') {
+      for (const [idProducto] of productos) {
+        const costo = await repositorio.leerCostoProducto(idProducto, t);
+        if (costo !== null && costo !== undefined) await repositorio.fijarCostoDetalle({ idPedido, idProducto, costo, fecha }, t);
+      }
+    }
     // Cambia el estado solo si sigue pendiente; otra cantidad de filas indica que otro actor lo cambió.
     if ((await repositorio.actualizarEstadoPedido(idPedido, 'pendiente', 'confirmado', fecha, t)) !== 1) throw new ErrorPedido(409, 'estado_cambiado');
     // Registra un movimiento de venta negativo por producto, referido al pedido y al administrador.

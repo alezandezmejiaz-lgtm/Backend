@@ -12,7 +12,7 @@ export const lineasBase = () => [{ id_producto: '1', cantidad: 2, precio_unitari
 export const pagoBase = () => ({ metodo: 'efectivo', estado: 'pendiente', monto: '26.00' });
 
 // Crea el almacén transaccional y el repositorio doble que opera sobre él.
-export function crearAlmacenConfirmacion({ pedido = pedidoBase(), lineas = lineasBase(), pago = pagoBase(), inventarios = new Map([['1', 10], ['2', 3]]), productosActivos = new Set(['1', '2']), configuracion = configuracionAbierta(), fallos = {}, ganchos = {}, resultados = {}, fallosCierre = [] } = {}) {
+export function crearAlmacenConfirmacion({ pedido = pedidoBase(), lineas = lineasBase(), pago = pagoBase(), inventarios = new Map([['1', 10], ['2', 3]]), productosActivos = new Set(['1', '2']), costos = new Map(), configuracion = configuracionAbierta(), fallos = {}, ganchos = {}, resultados = {}, fallosCierre = [] } = {}) {
   // Estado confirmado: solo lo que sobrevive a un COMMIT.
   let bd = { pedido: pedido === null ? null : { ...pedido }, lineas: lineas.map((l) => ({ ...l })), pago: pago === null ? null : { ...pago }, inventarios: new Map(inventarios), movimientos: [], historial: [], auditorias: [], notificaciones: [] };
   // Copia de trabajo de la transacción abierta.
@@ -71,6 +71,8 @@ export function crearAlmacenConfirmacion({ pedido = pedidoBase(), lineas = linea
     async leerConfiguracionNegocio(t) { await pasar('leerConfiguracionNegocio', [t]); exigir(t, 'leerConfiguracionNegocio'); return typeof configuracion === 'function' ? configuracion() : configuracion; },
     // Indica si el producto sigue activo.
     async leerProductoActivo(id, t) { await pasar('leerProductoActivo', [id, t]); exigir(t, 'leerProductoActivo'); return productosActivos.has(id); },
+    async leerCostoProducto(id, t) { await pasar('leerCostoProducto', [id, t]); exigir(t, 'leerCostoProducto'); return costos.has(id) ? costos.get(id) : null; },
+    async fijarCostoDetalle(datos, t) { await pasar('fijarCostoDetalle', [datos, t]); exigir(t, 'fijarCostoDetalle'); for (const linea of copia.lineas.filter((l) => l.id_producto === datos.idProducto)) linea.costo_unitario = datos.costo; return 1; },
     // Bloquea el inventario y devuelve el stock actual.
     async bloquearInventario(id, t) { await pasar('bloquearInventario', [id, t]); exigir(t, 'bloquearInventario'); ordenBloqueos.push(id); return copia.inventarios.has(id) ? copia.inventarios.get(id) : null; },
     // Descuenta con UPDATE condicionado: solo si hay existencias suficientes.

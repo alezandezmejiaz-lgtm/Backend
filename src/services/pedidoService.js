@@ -22,6 +22,7 @@ import { esIdentificadorValido } from '../utils/identificador.js';
 import { estaAbierto, interpretarConfiguracionNegocio } from '../utils/horarioNegocio.js';
 import { resolverEntregaDomicilio } from './coberturaService.js';
 import { MAXIMO_BYTES_COMPROBANTE, detectarTipoComprobante } from './comprobanteAlmacenService.js';
+import { diaEcuadorDe, ivaDeLinea, tarifaACentesimas } from '../utils/iva.js';
 
 // Longitud mínima de la clave con la que se deriva el código del pedido.
 const BYTES_MINIMOS_CLAVE = 32;
@@ -81,13 +82,14 @@ function clasificarCruda(error) {
 }
 
 // Crea el servicio; la configuración, el repositorio y las dependencias se inyectan sin valores por defecto salvo los reintentos provisionales.
-export function crearPedidoService({ configuracion, repositorio, enTransaccion, ahoraSegundos, verificarEdad, notificarPush, maximoIntentos = INTENTOS_PROVISIONALES, esperar = esperarReal, aleatorio = Math.random, cobertura, leerDireccion, bancaMovil } = {}) { // El objeto vacío lleva al error de composición.
+export function crearPedidoService({ configuracion, repositorio, enTransaccion, ahoraSegundos, verificarEdad, notificarPush, maximoIntentos = INTENTOS_PROVISIONALES, esperar = esperarReal, aleatorio = Math.random, cobertura, leerDireccion, bancaMovil, leerTarifaIva } = {}) { // El objeto vacío lleva al error de composición.
   if ((cobertura !== undefined && typeof cobertura?.evaluar !== 'function') || (leerDireccion !== undefined && typeof leerDireccion !== 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
   if (bancaMovil !== undefined && !['disponible', 'guardar', 'descartarPreparado'].every((nombre) => typeof bancaMovil?.almacen?.[nombre] === 'function') || (bancaMovil !== undefined && typeof bancaMovil?.datosBancarios?.leer !== 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
   // Operaciones del repositorio que el servicio necesita.
   const operaciones = ['buscarPorCodigo', 'leerTelefonoUsuario', 'leerConfiguracionNegocio', 'listarAdministradoresActivos', 'bloquearProductoActivo', 'crearPedido', 'crearDetalles', 'crearPago', 'crearHistorial', 'crearAuditoria', 'crearNotificaciones'];
   // Exige el repositorio completo, la transacción, el reloj y funciones válidas: su ausencia es un error de composición, no de configuración.
   if (!operaciones.every((nombre) => typeof repositorio?.[nombre] === 'function') || typeof enTransaccion !== 'function' || typeof ahoraSegundos !== 'function' || typeof esperar !== 'function' || typeof aleatorio !== 'function' || !Number.isSafeInteger(maximoIntentos) || maximoIntentos < 1 || maximoIntentos > 10) throw new TypeError('Dependencias de pedidos incompletas.');
+  if (leerTarifaIva !== undefined && typeof leerTarifaIva !== 'function') throw new TypeError('Dependencias de pedidos incompletas.');
   if (bancaMovil !== undefined && !['crearPagoBancaMovil', 'crearComprobante'].every((nombre) => typeof repositorio?.[nombre] === 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
   // El verificador de edad y el push son opcionales; si existen deben ser funciones.
   if ((verificarEdad !== undefined && typeof verificarEdad !== 'function') || (notificarPush !== undefined && typeof notificarPush !== 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
@@ -109,6 +111,14 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
   const topeValido = Number.isSafeInteger(topeSegundos) && topeSegundos > 0;
   // El servicio puede registrar solo con la configuración completa.
   const configurado = gestor !== null && clavePedidosValida && topeValido;
+
+  async function leerTarifaVigente(fecha, t) {
+    if (leerTarifaIva === undefined) return null;
+    const tarifa = await leerTarifaIva(diaEcuadorDe(fecha), t);
+    if (tarifa === null || tarifa === undefined) return null;
+    if (typeof tarifa !== 'object' || tarifaACentesimas(tarifa.tarifa) === null) throw indisponible();
+    return tarifa;
+  }
 
   // Lee el reloj inyectado y exige segundos enteros.
   function leerReloj() {
@@ -346,7 +356,11 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     // Inserta el pedido; la clave duplicada de codigo la resuelve el servicio.
     const idPedido = await repositorio.crearPedido({ id_usuario: idUsuario, id_direccion: carga.modalidad_entrega === 'domicilio' ? carga.id_direccion : null, codigo, estado: 'pendiente', modalidad_entrega: carga.modalidad_entrega, subtotal: carga.subtotal, costo_entrega: carga.costo_entrega, total: carga.total, observaciones: datos.observaciones, fecha_pedido: fecha, created_at: fecha, updated_at: fecha }, t);
     // Inserta las líneas con el precio firmado y su subtotal calculado en céntimos.
-    await repositorio.crearDetalles(carga.lineas.map((linea) => ({ id_pedido: idPedido, id_producto: linea.id_producto, cantidad: linea.cantidad, precio_unitario: linea.precio_unitario, subtotal: centimosATexto(BigInt(linea.cantidad) * textoACentimos(linea.precio_unitario)), created_at: fecha, updated_at: fecha })), t);
+    const tarifaIva = await leerTarifaVigente(fecha, t);
+    await repositorio.crearDetalles(carga.lineas.map((linea) => {
+      const subtotalLinea = centimosATexto(BigInt(linea.cantidad) * textoACentimos(linea.precio_unitario));
+      return { id_pedido: idPedido, id_producto: linea.id_producto, cantidad: linea.cantidad, precio_unitario: linea.precio_unitario, subtotal: subtotalLinea, ...ivaDeLinea(subtotalLinea, tarifaIva), created_at: fecha, updated_at: fecha };
+    }), t);
     // Crea el pago en efectivo pendiente por el total, en la misma transacción.
     if (datos.metodo_pago === 'banca_movil') {
       const idPago = await repositorio.crearPagoBancaMovil({ id_pedido: idPedido, metodo: 'banca_movil', monto: carga.total, estado: 'en_verificacion', referencia: datos.referencia, created_at: fecha, updated_at: fecha }, t);

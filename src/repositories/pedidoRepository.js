@@ -223,7 +223,7 @@ export function crearPedidoRepository({ pedidoModel, pedidoDetalleModel, pagoMod
       // Recorre las líneas.
       for (const fila of filas) {
         // Inserta una línea con columnas explícitas.
-        await pedidoDetalleModel.create(fila, { fields: ['id_pedido', 'id_producto', 'cantidad', 'precio_unitario', 'subtotal', 'created_at', 'updated_at'], transaction, logging: false });
+        await pedidoDetalleModel.create(fila, { fields: ['id_pedido', 'id_producto', 'cantidad', 'precio_unitario', 'subtotal', ...(Object.hasOwn(fila, 'iva_tarifa') && Object.hasOwn(fila, 'iva_monto') ? ['iva_tarifa', 'iva_monto'] : []), 'created_at', 'updated_at'], transaction, logging: false });
       }
     }, 'escritura_fallida');
   }
@@ -472,6 +472,26 @@ export function crearPedidoRepository({ pedidoModel, pedidoDetalleModel, pagoMod
     }, 'escritura_fallida');
   }
 
+  async function leerCostoProducto(idProducto, transaction) {
+    if (!esIdentificadorValido(idProducto)) throw new ErrorPedidoRepository('entrada_invalida');
+    exigirTransaccion(transaction);
+    return ejecutar(async () => {
+      const fila = await productoModel.findOne({ attributes: ['costo_adquisicion'], where: { id_producto: idProducto }, lock: transaction.LOCK?.SHARE, transaction, raw: true, logging: false });
+      if (fila === null || fila.costo_adquisicion === null || fila.costo_adquisicion === undefined) return null;
+      return aImporte(fila.costo_adquisicion);
+    }, 'lectura_fallida');
+  }
+
+  async function fijarCostoDetalle({ idPedido, idProducto, costo, fecha } = {}, transaction) {
+    exigirModelo(pedidoDetalleModel, 'update');
+    if (!esIdentificadorValido(idPedido) || !esIdentificadorValido(idProducto) || typeof costo !== 'string' || !/^[0-9]{1,10}\.[0-9]{2}$/.test(costo) || !(fecha instanceof Date)) throw new ErrorPedidoRepository('entrada_invalida');
+    exigirTransaccion(transaction);
+    return ejecutar(async () => {
+      const resultado = await pedidoDetalleModel.update({ costo_unitario: costo, updated_at: fecha }, { where: { id_pedido: idPedido, id_producto: idProducto }, transaction, logging: false });
+      return Array.isArray(resultado) ? Number(resultado[0]) : Number(resultado);
+    }, 'escritura_fallida');
+  }
+
   // Expone únicamente estas operaciones en un objeto congelado.
-  return Object.freeze({ buscarPorCodigo, leerTelefonoUsuario, leerConfiguracionNegocio, listarAdministradoresActivos, bloquearProductoActivo, crearPedido, crearDetalles, crearPago, crearPagoBancaMovil, crearComprobante, crearHistorial, crearAuditoria, crearNotificaciones, bloquearPedido, leerPagoPedido, leerDetallesPedido, leerProductoActivo, bloquearInventario, leerStockProducto, descontarStock, actualizarEstadoPedido, crearMovimientos });
+  return Object.freeze({ buscarPorCodigo, leerTelefonoUsuario, leerConfiguracionNegocio, listarAdministradoresActivos, bloquearProductoActivo, crearPedido, crearDetalles, crearPago, crearPagoBancaMovil, crearComprobante, crearHistorial, crearAuditoria, crearNotificaciones, bloquearPedido, leerPagoPedido, leerDetallesPedido, leerProductoActivo, bloquearInventario, leerStockProducto, descontarStock, actualizarEstadoPedido, crearMovimientos, leerCostoProducto, fijarCostoDetalle });
 }

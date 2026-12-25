@@ -78,6 +78,9 @@ import { crearCatalogoPublicoController } from '../controllers/catalogoPublicoCo
 import { registrarRutasCatalogoPublico } from '../routes/catalogoPublicoRoutes.js';
 import { crearAsistentesController } from '../controllers/asistentesController.js';
 import { registrarRutasAsistentes } from '../routes/asistentesRoutes.js';
+import { crearIvaCostosService } from '../services/ivaCostosService.js';
+import { crearIvaCostosController } from '../controllers/ivaCostosController.js';
+import { registrarRutasIvaCostos } from '../routes/ivaCostosRoutes.js';
 import { crearVerificacionPagosService } from '../services/verificacionPagosService.js';
 import { crearVerificacionPagoController } from '../controllers/verificacionPagoController.js';
 import { registrarRutasVerificacionPago } from '../routes/verificacionPagoRoutes.js';
@@ -180,6 +183,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const servicioClientes = repositorios.clientes === undefined ? undefined : crearClientesService({ repositorio: repositorios.clientes, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   const servicioReportes = repositorios.reportes === undefined ? undefined : crearReportesService({ repositorio: repositorios.reportes, autorizarPermisos: sesion.autorizarPermisos });
   const servicioNotificaciones = repositorios.notificaciones === undefined ? undefined : crearNotificacionesService({ repositorio: repositorios.notificaciones });
+  const servicioIvaCostos = repositorios.ivaCostos === undefined ? undefined : crearIvaCostosService({ repositorio: repositorios.ivaCostos, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   const servicioInventario = repositorios.inventario === undefined ? undefined : crearInventarioService({ repositorio: repositorios.inventario, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   // TSK-118: servicio de recuperacion asistida; solo existe con los repositorios inyectados, y sin el no cambia el comportamiento actual.
   const servicioRestablecimiento = repositorios.restablecimiento === undefined ? undefined : (() => {
@@ -299,6 +303,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin, inventario: servicioInventario, configuracion: servicioConfiguracion, clientes: servicioClientes, reportes: servicioReportes }) });
   // Rutas de registro y sesion de Usuario; TSK-118: incluye el canje publico del codigo si hay servicio de restablecimiento.
   registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento, perfilUsuario: servicioPerfilUsuario, direcciones: servicioDirecciones }) });
+  if (servicioIvaCostos !== undefined) registrarRutasIvaCostos({ app, express, controlador: crearIvaCostosController({ sesion, ivaCostos: servicioIvaCostos }) });
   if (asistentes !== undefined) registrarRutasAsistentes({ app, express, controlador: crearAsistentesController({ sesionUsuario, sesionAdmin: sesion, asistentes }) });
   if (catalogoPublico !== undefined) registrarRutasCatalogoPublico({ app, controlador: crearCatalogoPublicoController({ catalogo: catalogoPublico }) });
   if (servicioNotificaciones !== undefined) registrarRutasNotificaciones({ app, controlador: crearNotificacionesController({ sesionUsuario, sesionAdmin: sesion, notificaciones: servicioNotificaciones }) });
@@ -349,7 +354,8 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       esperar: pedidos.esperar,
       cobertura,
       leerDireccion: pedidos.leerDireccion ?? cotizaciones?.leerDireccion,
-      bancaMovil: pedidos.comprobantes !== undefined && servicioDatosBancarios !== undefined ? { almacen: pedidos.comprobantes, datosBancarios: servicioDatosBancarios } : undefined
+      bancaMovil: pedidos.comprobantes !== undefined && servicioDatosBancarios !== undefined ? { almacen: pedidos.comprobantes, datosBancarios: servicioDatosBancarios } : undefined,
+      leerTarifaIva: pedidos.leerTarifaIva ?? repositorios.ivaCostos?.leerTarifaVigente
     });
     // Registra la ruta con el controlador y la sesion de Usuario ya compuesta.
     const cancelacionUsuario = pedidos.cancelacionUsuario === true ? crearCancelacionUsuarioService({ repositorio: pedidos.repositorio, enTransaccion, ahoraSegundos: pedidos.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000)), maximoIntentos: pedidos.maximoIntentos, esperar: pedidos.esperar }) : undefined;

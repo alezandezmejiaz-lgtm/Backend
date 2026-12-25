@@ -76,8 +76,8 @@ test('los inserts actuales no incluyen las columnas nuevas: las construcciones s
     const lineaVenta = nuevos.ventaDetalleModel.build({ id_venta: '1', id_producto: '2', cantidad: 1, precio_unitario: '10.50', subtotal: '10.50' });
     assert.equal(['costo_unitario', 'iva_tarifa', 'iva_monto'].some((clave) => Object.hasOwn(lineaVenta.dataValues, clave)), false);
     const repositorio = await leer('../src/repositories/pedidoRepository.js');
-    assert.match(repositorio, /pedidoDetalleModel\.create\(fila, \{ fields: \['id_pedido', 'id_producto', 'cantidad', 'precio_unitario', 'subtotal', 'created_at', 'updated_at'\]/);
-    for (const ruta of ['../src/repositories/pedidoRepository.js', '../src/repositories/pedidoConsultaRepository.js', '../src/repositories/catalogoRepository.js']) assert.equal(/costo_adquisicion|costo_unitario|iva_tarifa|iva_monto|procedencia/.test(await leer(ruta)), false, ruta);
+    assert.match(repositorio, /pedidoDetalleModel\.create\(fila, \{ fields: \['id_pedido', 'id_producto', 'cantidad', 'precio_unitario', 'subtotal', \.\.\.\(Object\.hasOwn\(fila, 'iva_tarifa'\) && Object\.hasOwn\(fila, 'iva_monto'\) \? \['iva_tarifa', 'iva_monto'\] : \[\]\), 'created_at', 'updated_at'\]/);
+    for (const ruta of ['../src/repositories/pedidoConsultaRepository.js', '../src/repositories/catalogoRepository.js']) assert.equal(/costo_adquisicion|costo_unitario|iva_tarifa|iva_monto|procedencia/.test(await leer(ruta)), false, ruta);
   } finally {
     await sinPersistencia(sequelize);
   }

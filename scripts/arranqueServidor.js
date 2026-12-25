@@ -77,6 +77,7 @@ import { definirComprobantePagoModel } from '../src/models/comprobantePagoModel.
 import { definirModelos24Tablas } from '../src/models/ampliacion24Models.js';
 import { crearVerificacionPagosRepository } from '../src/repositories/verificacionPagosRepository.js';
 import { crearNotificacionesRepository } from '../src/repositories/notificacionesRepository.js';
+import { crearIvaCostosRepository } from '../src/repositories/ivaCostosRepository.js';
 import { crearCatalogoPublicoRepository } from '../src/repositories/catalogoPublicoRepository.js';
 import { crearCatalogoPublicoService } from '../src/services/catalogoPublicoService.js';
 import { crearAsistentesService, crearProveedoresDeContexto, crearRegistroDeEventos } from '../src/services/asistentesService.js';
@@ -404,7 +405,8 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     clientes: crearClientesRepository({ sequelize }),
     reportes: crearReportesRepository({ sequelize }),
     verificacionPagos: crearVerificacionPagosRepository({ sequelize }),
-    notificaciones: crearNotificacionesRepository({ sequelize })
+    notificaciones: crearNotificacionesRepository({ sequelize }),
+    ivaCostos: crearIvaCostosRepository({ sequelize })
   };
   // Configuracion de cotizaciones y pedidos, leida una sola vez sin valores por defecto.
   const configuracionCotizacion = leerConfiguracionCotizacion(entorno);
