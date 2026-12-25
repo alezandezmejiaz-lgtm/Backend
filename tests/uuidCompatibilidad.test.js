@@ -175,22 +175,22 @@ test('aviso: con búfer suficiente, v3, v5 y v6 escriben solo en su intervalo', 
   }
 });
 
-// Vigila la decisión autorizada: versiones exactas, sequelize solo de desarrollo y una única copia de uuid.
-test('dependencias: sequelize es solo de desarrollo y su uuid está sustituido por 11.1.1', () => {
+// Vigila la decisión autorizada: versiones exactas, sequelize de producción y una única copia de uuid.
+test('dependencias: sequelize es de producción y su uuid está sustituido por 11.1.1', () => {
   // Lee el manifiesto del Backend.
   const manifiesto = leerJson('../package.json');
   // Lee el árbol fijado en el lockfile.
   const { packages } = leerJson('../package-lock.json');
-  // Comprueba la versión exacta de sequelize como dependencia de desarrollo.
-  assert.equal(manifiesto.devDependencies.sequelize, '6.37.8');
-  // Comprueba que sequelize no figure entre las dependencias de producción.
-  assert.equal(manifiesto.dependencies.sequelize, undefined);
+  // Comprueba la versión exacta de sequelize como dependencia de producción.
+  assert.equal(manifiesto.dependencies.sequelize, '6.37.8');
+  // Comprueba que sequelize no figure entre las dependencias de desarrollo.
+  assert.equal(manifiesto.devDependencies?.sequelize, undefined);
   // Comprueba la versión exacta del controlador MySQL.
   assert.equal(manifiesto.dependencies.mysql2, '3.24.6');
   // Comprueba que la sustitución se limite a uuid bajo sequelize.
   assert.deepEqual(manifiesto.overrides, { sequelize: { uuid: '11.1.1' } });
-  // Comprueba que el lockfile marque sequelize como paquete de desarrollo.
-  assert.equal(packages['node_modules/sequelize'].dev, true);
+  // Comprueba que el lockfile no marque sequelize como paquete de desarrollo.
+  assert.equal(packages['node_modules/sequelize'].dev, undefined);
   // Documenta el rango declarado por sequelize; si cambia, hay que revisar la sustitución.
   assert.equal(packages['node_modules/sequelize'].dependencies.uuid, '^8.3.2');
   // Busca todas las copias de uuid fijadas en cualquier nivel del árbol.

@@ -77,8 +77,8 @@ test('catálogo real: columnas y asociaciones coinciden con las tablas aprobadas
   const { modelos: { categoriaModel, productoModel, inventarioModel }, sentencias } = montar();
   // Comprueba las siete columnas de categorias.
   assert.deepEqual(Object.keys(categoriaModel.rawAttributes), ['id_categoria', 'nombre', 'descripcion', 'imagen_url', 'activo', 'created_at', 'updated_at']);
-  // Comprueba las once columnas de productos.
-  assert.deepEqual(Object.keys(productoModel.rawAttributes), ['id_producto', 'id_categoria', 'nombre', 'descripcion', 'marca', 'presentacion', 'precio', 'imagen_url', 'activo', 'created_at', 'updated_at']);
+  // Comprueba las trece columnas de productos.
+  assert.deepEqual(Object.keys(productoModel.rawAttributes), ['id_producto', 'id_categoria', 'nombre', 'descripcion', 'marca', 'presentacion', 'precio', 'imagen_url', 'activo', 'costo_adquisicion', 'procedencia', 'created_at', 'updated_at']);
   // Comprueba las seis columnas de inventarios.
   assert.deepEqual(Object.keys(inventarioModel.rawAttributes), ['id_inventario', 'id_producto', 'stock_actual', 'stock_minimo', 'created_at', 'updated_at']);
   // La relación con categoría es de pertenencia.
