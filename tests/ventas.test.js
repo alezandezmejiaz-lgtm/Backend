@@ -218,13 +218,18 @@ test('productos inactivos o inexistentes dan 409 producto_no_disponible; precio 
   }
 });
 
-test('horario oficial: abre a las 14:00 de Ecuador, cierra a las 24:00, domingo cerrado y configuración ausente o inválida da 409 fuera_de_horario sin escribir', async (t) => {
+test('horario oficial: abre a las 00:00 de Ecuador, cierra a las 24:00, domingo cerrado y configuración ausente o inválida da 409 fuera_de_horario sin escribir', async (t) => {
   const m = await montar(t);
   const token = await m.sesionAdmin();
   const pedirEn = async (instante) => { m.reloj.valor = new Date(instante); return m.pedir('POST', RUTA, { token, cuerpo: cuerpoVenta({ lineas: [{ id_producto: '50', cantidad: 1 }] }) }); };
-  for (const cerrado of ['2027-01-15T18:59:59.000Z', '2027-01-16T05:00:00.000Z', '2027-01-17T20:00:00.000Z', '2027-01-18T12:00:00.000Z']) {
+  for (const cerrado of ['2027-01-17T05:00:00.000Z', '2027-01-17T20:00:00.000Z', '2027-01-18T04:59:59.000Z']) {
     assert.deepEqual(resumen(await pedirEn(cerrado)), error(409, 'fuera_de_horario'), cerrado);
     assert.deepEqual([intacto(m), m.stock('50')], [[0, 0, 0, 0, 0], 1], cerrado);
+  }
+  for (const abierto of ['2027-01-15T05:00:00.000Z', '2027-01-15T18:59:59.000Z', '2027-01-16T05:00:00.000Z', '2027-01-18T05:00:00.000Z']) {
+    const otro = await montar(t);
+    otro.reloj.valor = new Date(abierto);
+    assert.equal((await otro.pedir('POST', RUTA, { token: await otro.sesionAdmin(), cuerpo: cuerpoVenta({ lineas: [{ id_producto: '50', cantidad: 1 }] }) })).estado, 201, abierto);
   }
   assert.equal((await pedirEn('2027-01-15T19:00:00.000Z')).estado, 201);
   const ultimoSegundo = await montar(t);

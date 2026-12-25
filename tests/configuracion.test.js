@@ -328,21 +328,21 @@ test('la dependencia bancaMovil de la configuración se valida: sin almacén o s
   for (const bancaMovil of [{}, { almacen: { disponible: async () => true } }, { datosBancarios: { leer: async () => ({}) } }, { almacen: {}, datosBancarios: {} }]) assert.throws(() => crearConfiguracionService({ ...base, bancaMovil }), TypeError);
 });
 
-test('PATCH del horario respeta la ventana oficial: solo lunes a sábado desde las 14:00 hasta las 24:00; el domingo y las aperturas anteriores a las 14:00 dan 400', async (t) => {
+test('PATCH del horario respeta la ventana oficial: solo lunes a sábado de 00:00 a 24:00; el domingo, los días inexistentes y los cierres posteriores a las 24:00 dan 400', async (t) => {
   const { pedir, sesionAdmin, filas, auditorias } = await montar(t);
   const token = await sesionAdmin();
   const zona = 'America/Guayaquil';
-  const invalidos = [[{ dia: 0, abre: '14:00', cierra: '24:00' }], [{ dia: 0, abre: '00:00', cierra: '24:00' }], [{ dia: 1, abre: '00:00', cierra: '24:00' }], [{ dia: 6, abre: '13:59', cierra: '24:00' }], [{ dia: 3, abre: '08:00', cierra: '20:00' }], [{ dia: 2, abre: '14:00', cierra: '24:01' }], [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre: '14:00', cierra: '24:00' }))];
+  const invalidos = [[{ dia: 0, abre: '14:00', cierra: '24:00' }], [{ dia: 0, abre: '00:00', cierra: '24:00' }], [{ dia: 7, abre: '00:00', cierra: '24:00' }], [{ dia: 2, abre: '00:00', cierra: '24:01' }], [{ dia: 2, abre: '14:00', cierra: '24:01' }], [0, 1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre: '00:00', cierra: '24:00' }))];
   for (const dias of invalidos) assert.deepEqual(resumen(await pedir('PATCH', '/api/admin/configuracion', { token, cuerpo: { horarios: { zona, dias } } })), error(400, 'entrada_invalida'), JSON.stringify(dias));
   assert.deepEqual([auditorias.length, filas[0].horarios_json.dias.length], [0, 2]);
-  const validos = [[{ dia: 1, abre: '14:00', cierra: '24:00' }], [1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre: '14:00', cierra: '24:00' })), [{ dia: 6, abre: '18:30', cierra: '23:00' }]];
+  const validos = [[{ dia: 1, abre: '00:00', cierra: '24:00' }], [1, 2, 3, 4, 5, 6].map((dia) => ({ dia, abre: '00:00', cierra: '24:00' })), [{ dia: 3, abre: '08:00', cierra: '20:00' }], [{ dia: 1, abre: '14:00', cierra: '24:00' }], [{ dia: 6, abre: '18:30', cierra: '23:00' }]];
   for (const dias of validos) assert.equal((await pedir('PATCH', '/api/admin/configuracion', { token, cuerpo: { horarios: { zona, dias } } })).estado, 200, JSON.stringify(dias));
   const publica = await pedir('GET', '/api/negocio');
   assert.deepEqual(publica.cuerpo.horarios.dias, [{ dia: 6, abre: '18:30', cierra: '23:00' }]);
 });
 
-test('GET /api/negocio responde 503 si la configuración guardada abre el domingo o antes de las 14:00 (cierre por defecto)', async (t) => {
-  for (const dias of [[{ dia: 0, abre: '14:00', cierra: '24:00' }], [{ dia: 1, abre: '00:00', cierra: '24:00' }]]) {
+test('GET /api/negocio responde 503 si la configuración guardada abre el domingo o amplía la ventana de 00:00 a 24:00 (cierre por defecto)', async (t) => {
+  for (const dias of [[{ dia: 0, abre: '14:00', cierra: '24:00' }], [{ dia: 0, abre: '00:00', cierra: '24:00' }], [{ dia: 1, abre: '00:00', cierra: '24:01' }]]) {
     const { pedir } = await montar(t, { filas: [{ ...filaBase(), horarios_json: { zona: 'America/Guayaquil', dias } }] });
     assert.deepEqual(resumen(await pedir('GET', '/api/negocio')), error(503, 'no_disponible'));
   }

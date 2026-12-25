@@ -14,7 +14,7 @@ export const CLAVE_PEDIDOS = Buffer.from('clave-ficticia-del-codigo-pedido-001',
 export const ID_COTIZACION = 'AAAAAAAAAAAAAAAAAAAAAA';
 // Segundo identificador de cotización ficticio.
 export const ID_COTIZACION_2 = 'BBBBBBBBBBBBBBBBBBBBBB';
-// Instante inicial del reloj: viernes 2027-01-15 20:00:00 UTC, es decir 15:00 en America/Guayaquil, dentro del horario oficial (lunes a domingo de 00:00 a 24:00).
+// Instante inicial del reloj: viernes 2027-01-15 20:00:00 UTC, es decir 15:00 en America/Guayaquil, dentro del horario oficial (lunes a sábado de 00:00 a 24:00, domingo cerrado).
 export const INICIO = 1_800_043_200;
 // Configuración completa y ficticia del servicio.
 export const CONFIGURACION = Object.freeze({ clave: CLAVE, kid: 'k1', clavePedidos: CLAVE_PEDIDOS, duracionSegundos: 600, topeSegundos: 1800 });
@@ -23,12 +23,12 @@ export const TELEFONO_VALIDO = '0991234567';
 
 // Construye un día de la configuración de horario.
 const dia = (numero, abre, cierra) => ({ dia: numero, abre, cierra });
-// Configuración de negocio con el horario oficial (lunes a domingo de 00:00 a 24:00), con retiro y efectivo habilitados.
+// Configuración de negocio con el horario oficial (lunes a sábado de 00:00 a 24:00, domingo cerrado), con retiro y efectivo habilitados.
 export function configuracionAbierta(cambios = {}) {
   // Devuelve objetos nuevos para que ninguna prueba comparta estado.
   return {
-    // Horario oficial de domingo (0) a sábado (6), de 00:00 a 24:00, en la zona del negocio.
-    horarios_json: { zona: 'America/Guayaquil', dias: [1, 2, 3, 4, 5, 6].map((numero) => dia(numero, '14:00', '24:00')) },
+    // Horario oficial de lunes (1) a sábado (6), de 00:00 a 24:00, en la zona del negocio; el domingo (0) no figura y está cerrado.
+    horarios_json: { zona: 'America/Guayaquil', dias: [1, 2, 3, 4, 5, 6].map((numero) => dia(numero, '00:00', '24:00')) },
     // Retiro habilitado y domicilio no.
     modalidades_json: { retiro: true, domicilio: false },
     // Efectivo habilitado y banca móvil no.

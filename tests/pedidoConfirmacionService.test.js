@@ -400,9 +400,9 @@ test('horario: configuración ausente o inválida responde 409 horario_no_config
     // No hubo efectos.
     sinEfectos(almacen);
   }
-  // Domingo a las 15:00 locales (20:00 UTC): con el horario oficial (lunes a domingo, 00:00–24:00) está abierto y confirma.
+  // Domingo a las 15:00 locales (20:00 UTC): con el horario oficial (lunes a sábado, 00:00-24:00, domingo cerrado) está cerrado y se rechaza.
   const domingoAbierto = montar({ reloj: crearReloj(Date.UTC(2027, 0, 17, 20, 0, 0) / 1000) });
-  // Se confirma sin ser idempotente.
+  // Se rechaza por estar fuera de horario.
   esperarError(await rechazo(domingoAbierto.servicio.confirmar('5', undefined, ADMIN)), 409, 'fuera_de_horario');
   const sabadoAbierto = montar({ reloj: crearReloj(Date.UTC(2027, 0, 16, 20, 0, 0) / 1000) });
   assert.equal((await sabadoAbierto.servicio.confirmar('5', undefined, ADMIN)).idempotente, false);

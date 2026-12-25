@@ -1,11 +1,11 @@
 // TSK-087 (4.2.2, incremento 2). Interpretación estricta de configuracion_negocio (M13) con CIERRE POR DEFECTO.
 // Si falta la fila o cualquier valor es inválido, devuelve null y el registro se rechaza: nunca se asume que el negocio está abierto.
-// HORARIO OFICIAL (decisión definitiva del propietario del 2026-12-18; documentación complementaria docs/modulos/M13/13.2.2-horario-oficial.md; el DERCAS 3 y 7.6.5 no se modifica):
-// lunes a DOMINGO de 00:00 a 24:00 (00:00 del día siguiente) en America/Guayaquil; el domingo ya no está prohibido.
+// HORARIO OFICIAL (decisión del propietario del 2026-12-25, que sustituye a las anteriores; documentación complementaria docs/modulos/M13/13.2.2-horario-oficial.md; el DERCAS 3 y 7.6.5 no se modifica):
+// lunes a SÁBADO de 00:00 a 24:00 (00:00 del día siguiente) en America/Guayaquil; el domingo está cerrado y no es un día válido en la configuración.
 // La configuración solo puede ESTRECHAR esa ventana, nunca ampliarla ni salir de 00:00–24:00: se rechaza (cierre por defecto) cualquier valor inválido
 // y, como defensa adicional, estaAbierto intersecta siempre con la ventana oficial aunque reciba un mapa construido por otro medio.
 // FORMATO PROVISIONAL (DP-12 sigue pendiente de aprobación; el propietario aporta los valores reales y no se inventan):
-//   horarios_json     = { "zona": "America/Guayaquil", "dias": [ { "dia": 1, "abre": "08:00", "cierra": "20:00" }, ... ] }  (dia: 0 domingo, 1 lunes a 6 sábado)
+//   horarios_json     = { "zona": "America/Guayaquil", "dias": [ { "dia": 1, "abre": "08:00", "cierra": "20:00" }, ... ] }  (dia: 1 lunes a 6 sábado; el domingo, 0, no se admite y siempre está cerrado)
 //   modalidades_json  = { "retiro": true, "domicilio": false }
 //   metodos_pago_json = { "efectivo": true, "banca_movil": false }
 // Un día ausente de la lista está cerrado; el intervalo es semiabierto [abre, cierra). No lee la base ni registra nada.
@@ -19,7 +19,7 @@ const SEGUNDOS_DIA = 86400;
 // Máximo valor absoluto de segundos que Date puede representar (8.64e15 milisegundos); más allá, new Date produce una fecha inválida y formatToParts lanza.
 const LIMITE_SEGUNDOS_DATE = 8.64e12;
 // Apertura oficial en segundos desde la medianoche: las 00:00.
-const APERTURA_OFICIAL = 14 * 3600;
+const APERTURA_OFICIAL = 0;
 // Cierre oficial en segundos desde la medianoche: las 24:00, es decir, las 00:00 del día siguiente.
 const CIERRE_OFICIAL = SEGUNDOS_DIA;
 // Correspondencia entre el día de la semana abreviado en inglés y el número usado en la configuración (0 = domingo, 1 = lunes … 6 = sábado).
@@ -72,7 +72,7 @@ export function interpretarHorario(valor) {
   const objeto = leerJson(valor);
   // Debe ser un objeto con exactamente las claves zona y dias.
   if (!esObjeto(objeto) || Object.keys(objeto).length !== 2 || objeto.zona !== ZONA_NEGOCIO || !Array.isArray(objeto.dias)) return null;
-  // Debe haber entre 1 y 7 días (domingo a sábado), sin más elementos que los días de la semana.
+  // Debe haber entre 1 y 6 días (lunes a sábado), sin más elementos que los días comerciales.
   if (objeto.dias.length < 1 || objeto.dias.length > 6) return null;
   // Acumula los intervalos por día.
   const intervalos = new Map();
@@ -80,7 +80,7 @@ export function interpretarHorario(valor) {
   for (const dia of objeto.dias) {
     // Cada día es un objeto con exactamente tres claves.
     if (!esObjeto(dia) || Object.keys(dia).length !== 3) return null;
-    // El número de día es un entero de 0 a 6 (0 domingo, 6 sábado), sin repetirse; cualquier otro valor (-1, 7, decimal, texto) invalida toda la configuración.
+    // El número de día es un entero de 1 a 6 (1 lunes, 6 sábado), sin repetirse; cualquier otro valor (0 domingo, -1, 7, decimal, texto) invalida toda la configuración.
     if (!Number.isInteger(dia.dia) || dia.dia < 1 || dia.dia > 6 || intervalos.has(dia.dia)) return null;
     // Convierte la apertura.
     const abre = aSegundos(dia.abre, false);
@@ -142,7 +142,7 @@ export function estaAbierto(horario, instanteSegundos) {
   const partes = Object.fromEntries(FORMATEADOR.formatToParts(new Date(instanteSegundos * 1000)).map((parte) => [parte.type, parte.value]));
   // Convierte el día de la semana a número.
   const dia = DIAS[partes.weekday];
-  // Un día de la semana no reconocido se trata como cerrado (el domingo, 0, es un día comercial válido).
+  // Un día de la semana no reconocido se trata como cerrado (el domingo, 0, está siempre cerrado, aunque llegue en un mapa construido por otro medio).
   if (dia === undefined || dia === 0) return false;
   // Calcula los segundos transcurridos del día local.
   const segundosDelDia = Number(partes.hour) * 3600 + Number(partes.minute) * 60 + Number(partes.second);

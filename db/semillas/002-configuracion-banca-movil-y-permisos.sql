@@ -10,12 +10,12 @@ SELECT
   NULL,
   NULL,
   JSON_OBJECT('zona', 'America/Guayaquil', 'dias', JSON_ARRAY(
-    JSON_OBJECT('dia', 1, 'abre', '14:00', 'cierra', '24:00'),
-    JSON_OBJECT('dia', 2, 'abre', '14:00', 'cierra', '24:00'),
-    JSON_OBJECT('dia', 3, 'abre', '14:00', 'cierra', '24:00'),
-    JSON_OBJECT('dia', 4, 'abre', '14:00', 'cierra', '24:00'),
-    JSON_OBJECT('dia', 5, 'abre', '14:00', 'cierra', '24:00'),
-    JSON_OBJECT('dia', 6, 'abre', '14:00', 'cierra', '24:00')
+    JSON_OBJECT('dia', 1, 'abre', '00:00', 'cierra', '24:00'),
+    JSON_OBJECT('dia', 2, 'abre', '00:00', 'cierra', '24:00'),
+    JSON_OBJECT('dia', 3, 'abre', '00:00', 'cierra', '24:00'),
+    JSON_OBJECT('dia', 4, 'abre', '00:00', 'cierra', '24:00'),
+    JSON_OBJECT('dia', 5, 'abre', '00:00', 'cierra', '24:00'),
+    JSON_OBJECT('dia', 6, 'abre', '00:00', 'cierra', '24:00')
   )),
   JSON_OBJECT('retiro', TRUE, 'domicilio', TRUE),
   JSON_OBJECT('efectivo', TRUE, 'banca_movil', FALSE),
