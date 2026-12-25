@@ -80,6 +80,7 @@ import { crearNotificacionesRepository } from '../src/repositories/notificacione
 import { crearIvaCostosRepository } from '../src/repositories/ivaCostosRepository.js';
 import { crearGastosRepository } from '../src/repositories/gastosRepository.js';
 import { crearVentasRepository } from '../src/repositories/ventasRepository.js';
+import { crearPushBeamsDesdeEntorno } from '../src/services/pushBeamsService.js';
 import { crearPresupuestoAsistentesRepository } from '../src/repositories/presupuestoAsistentesRepository.js';
 import { crearLimitePorUsuario, crearPresupuestoAsistentesService } from '../src/services/presupuestoAsistentesService.js';
 import { crearCatalogoPublicoRepository } from '../src/repositories/catalogoPublicoRepository.js';
@@ -421,6 +422,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   const verificarEdad = typeof crearVerificadorEdad === 'function' ? crearVerificadorEdad({ usuarioModel: cuentas.usuarioModel }) : undefined;
   const almacenComprobantes = crearAlmacenDesdeEntorno(entorno);
   const catalogoPublicoServicio = crearCatalogoPublicoService({ catalogoService: baseCatalogoService, repositorio: crearCatalogoPublicoRepository({ sequelize }) });
+  const push = crearPushBeamsDesdeEntorno(entorno);
   const presupuestoAsistentesRepository = crearPresupuestoAsistentesRepository({ sequelize });
   const presupuestoAsistentes = crearPresupuestoAsistentesService({ repositorio: presupuestoAsistentesRepository, enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   // Entrega lo que recibe componerServidorLocal; «verificarEdad» solo aparece cuando existe.
@@ -432,6 +434,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     catalogoPublico: catalogoPublicoServicio,
     asistentes: crearAsistentesService({ proveedores: crearProveedoresDeContexto({ catalogoPublico: catalogoPublicoServicio, pedidoConsulta: crearPedidoConsultaService({ repositorio: pedidoConsultaRepository }) }), registrarEvento: crearRegistroDeEventos({ enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) }), presupuesto: presupuestoAsistentes, limitePorUsuario: crearLimitePorUsuario({ repositorio: presupuestoAsistentesRepository }) }),
     presupuestoAsistentes,
+    push,
     // Transaccion gestionada de Sequelize.
     enTransaccion: (trabajo) => sequelize.transaction(trabajo),
     // Almacen local de fotografias.
@@ -439,9 +442,9 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     // Cotizaciones (E17).
     cotizaciones: { configuracion: configuracionCotizacion, leerProductosPorIds: catalogoRepository.buscarProductosActivosPorIds, leerExistenciasPorIds: existenciasRepository.leerPorProductos, leerDireccion: direccionRepository.leerCoordenadas },
     // Registro de pedidos (E1): sin verificarEdad ni push salvo que el launcher aislado lo entregue.
-    pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository, cancelacionUsuario: true, leerDireccion: direccionRepository.leerCoordenadas, ...(almacenComprobantes ? { comprobantes: almacenComprobantes } : {}), ...(verificarEdad ? { verificarEdad } : {}) },
+    pedidos: { configuracion: configuracionCotizacion, repositorio: pedidoRepository, cancelacionUsuario: true, leerDireccion: direccionRepository.leerCoordenadas, ...(almacenComprobantes ? { comprobantes: almacenComprobantes } : {}), ...(verificarEdad ? { verificarEdad } : {}), ...(push.configurado ? { notificarPush: push.notificar } : {}) },
     // Confirmacion de pedidos (E8): igual que E1 respecto de la edad.
-    pedidosAdmin: { repositorio: pedidoRepository, repositorioPagos: crearPedidoGestionRepository({ pagoModel: modelosPedido.pagoModel }), ...(verificarEdad ? { verificarEdad } : {}) },
+    pedidosAdmin: { repositorio: pedidoRepository, repositorioPagos: crearPedidoGestionRepository({ pagoModel: modelosPedido.pagoModel }), ...(verificarEdad ? { verificarEdad } : {}), ...(push.configurado ? { notificarPush: push.notificar } : {}) },
     // Consultas de pedidos (E2, E3, E6 y E7).
     pedidosConsulta: { repositorio: pedidoConsultaRepository },
     coberturaValidacion: {}

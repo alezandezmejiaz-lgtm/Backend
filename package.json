@@ -9,6 +9,7 @@
     "dependencies": "Versiones exactas, sin rangos; el archivo package-lock.json fija ademas la huella de cada paquete.",
     "dependencies.argon2": "Hash de contrasenas Argon2id (RNF-008) con binario precompilado; se instala sin ejecutar scripts (--ignore-scripts).",
     "dependencies.jose": "Firma y verificacion de JWT HS256 (RNF-010), sin dependencias transitivas.",
+    "dependencies.@pusher/push-notifications-server": "SDK oficial de Pusher Beams 1.2.7 (licencia MIT), autorizado por el propietario (TSK-192) e instalado con --save-exact --ignore-scripts; firma el token de Beams y publica avisos push. Sin las variables PUSHER_BEAMS_INSTANCE_ID y PUSHER_BEAMS_SECRET_KEY no se crea cliente ni hay red. Trae jsonwebtoken como dependencia transitiva.",
     "dependencies.mysql2": "Controlador de MySQL previsto para el acceso a datos con Sequelize; ningun codigo de src lo importa ni se conecta. Las pruebas lo cargan mediante Sequelize con la conexion sustituida. Su dependencia par @types/node solo aporta declaraciones de tipos.",
     "dependencies.express": "Framework HTTP 5.3.0 exacto; movido de devDependencies a dependencies por autorizacion expresa del propietario (TSK-185) porque el codigo de produccion lo usa.",
     "dependencies.sequelize": "ORM 6.37.8 exacto; movido de devDependencies a dependencies por autorizacion expresa del propietario (TSK-185) porque el codigo de produccion lo usa.",
@@ -26,6 +27,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@pusher/push-notifications-server": "1.2.7",
     "argon2": "0.45.2",
     "express": "5.3.0",
     "jose": "6.2.19",

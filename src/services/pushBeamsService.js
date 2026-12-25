@@ -1,0 +1,99 @@
+import { createHmac } from 'node:crypto';
+import PushNotifications from '@pusher/push-notifications-server';
+
+import { ErrorAdministracion } from './administracionService.js';
+import { esIdentificadorValido } from '../utils/identificador.js';
+
+export const VARIABLE_INSTANCIA_BEAMS = 'PUSHER_BEAMS_INSTANCE_ID';
+export const VARIABLE_CLAVE_BEAMS = 'PUSHER_BEAMS_SECRET_KEY';
+export const TITULO_PUSH = 'Licorería Junín Currinchero';
+export const TIEMPO_MAXIMO_PUSH_MS = 5000;
+
+const FORMATO_INSTANCIA = /^[A-Za-z0-9-]{1,100}$/;
+const FORMATO_CODIGO = /^[A-Za-z0-9_-]{1,40}$/;
+const MAXIMO_DESTINATARIOS = 100;
+const ROLES = Object.freeze({ Usuario: 'u', Administrador: 'a' });
+const TIPOS_ADMINISTRADOR = Object.freeze(['pedido_nuevo']);
+const TEXTOS = Object.freeze({
+  pedido_nuevo: 'Pedido nuevo',
+  pedido_confirmado: 'Pedido confirmado',
+  pedido_cancelado: 'Pedido cancelado',
+  pedido_en_preparacion: 'Pedido en preparación',
+  pedido_preparado: 'Pedido preparado',
+  pedido_entregado: 'Pedido entregado',
+  pago_confirmado: 'Pago confirmado',
+  pago_rechazado: 'Pago rechazado',
+  incidencia_entrega: 'Incidencia en la entrega'
+});
+const TEXTO_GENERICO = 'Tienes un aviso nuevo';
+const TIEMPO_AGOTADO = Symbol('tiempo_agotado');
+
+const noConfigurado = () => new ErrorAdministracion(503, 'push_no_configurado');
+
+export function calcularBeamsId({ claveSecreta, rol, idUsuario } = {}) {
+  if (typeof claveSecreta !== 'string' || claveSecreta === '' || !Object.hasOwn(ROLES, rol) || !esIdentificadorValido(idUsuario)) throw new TypeError('Datos de identificador de Beams no válidos.');
+  return `${ROLES[rol]}${createHmac('sha256', claveSecreta).update(`${rol}:${idUsuario}`).digest('hex').slice(0, 32)}`;
+}
+
+export function armarCargaPush({ tipo, codigo } = {}) {
+  const base = Object.hasOwn(TEXTOS, tipo) ? TEXTOS[tipo] : TEXTO_GENERICO;
+  const cuerpo = typeof codigo === 'string' && FORMATO_CODIGO.test(codigo) ? `${base} ${codigo}` : base;
+  const notificacion = { title: TITULO_PUSH, body: cuerpo };
+  return { web: { notification: notificacion }, fcm: { notification: { ...notificacion } } };
+}
+
+export function crearPushBeams({ instanceId, secretKey, crearCliente = (opciones) => new PushNotifications(opciones), tiempoMaximoMs = TIEMPO_MAXIMO_PUSH_MS, alFallar = () => {} } = {}) {
+  if (typeof crearCliente !== 'function' || !Number.isSafeInteger(tiempoMaximoMs) || tiempoMaximoMs < 1 || typeof alFallar !== 'function') throw new TypeError('Dependencias de push incompletas.');
+  const conteo = { publicados: 0, fallidos: 0, tiempo_agotado: 0 };
+  const configurado = typeof instanceId === 'string' && FORMATO_INSTANCIA.test(instanceId) && typeof secretKey === 'string' && secretKey !== '';
+  if (!configurado) {
+    return Object.freeze({
+      configurado: false,
+      generarToken: () => { throw noConfigurado(); },
+      notificar: async () => {},
+      estadisticas: () => ({ ...conteo })
+    });
+  }
+  const cliente = crearCliente({ instanceId, secretKey });
+  if (typeof cliente?.generateToken !== 'function' || typeof cliente?.publishToUsers !== 'function') throw new TypeError('Dependencias de push incompletas.');
+
+  function generarToken({ rol, idUsuario } = {}) {
+    const beamsId = calcularBeamsId({ claveSecreta: secretKey, rol, idUsuario });
+    const { token } = cliente.generateToken(beamsId);
+    if (typeof token !== 'string' || token === '') throw new TypeError('Token de Beams no válido.');
+    return { token };
+  }
+
+  function contar(clave) {
+    conteo[clave] += 1;
+    try {
+      alFallar(clave);
+    } catch {
+      return;
+    }
+  }
+
+  async function notificar({ tipo, codigo, destinatarios } = {}) {
+    if (!Array.isArray(destinatarios)) return;
+    const rol = TIPOS_ADMINISTRADOR.includes(tipo) ? 'Administrador' : 'Usuario';
+    const ids = [...new Set(destinatarios.filter((id) => esIdentificadorValido(id)))].slice(0, MAXIMO_DESTINATARIOS);
+    if (ids.length === 0) return;
+    let temporizador;
+    try {
+      const usuarios = ids.map((idUsuario) => calcularBeamsId({ claveSecreta: secretKey, rol, idUsuario }));
+      const expiracion = new Promise((_, rechazar) => { temporizador = setTimeout(() => rechazar(TIEMPO_AGOTADO), tiempoMaximoMs); });
+      await Promise.race([Promise.resolve().then(() => cliente.publishToUsers(usuarios, armarCargaPush({ tipo, codigo }))), expiracion]);
+      conteo.publicados += 1;
+    } catch (error) {
+      contar(error === TIEMPO_AGOTADO ? 'tiempo_agotado' : 'fallidos');
+    } finally {
+      clearTimeout(temporizador);
+    }
+  }
+
+  return Object.freeze({ configurado: true, generarToken, notificar, estadisticas: () => ({ ...conteo }) });
+}
+
+export function crearPushBeamsDesdeEntorno(entorno = process.env, opciones = {}) {
+  return crearPushBeams({ instanceId: entorno?.[VARIABLE_INSTANCIA_BEAMS], secretKey: entorno?.[VARIABLE_CLAVE_BEAMS], alFallar: (codigo) => console.log(`Fallo de push: ${codigo}`), ...opciones });
+}

@@ -72,6 +72,7 @@ import { crearDatosBancariosService } from '../services/datosBancariosService.js
 import { crearPagoController } from '../controllers/pagoController.js';
 import { registrarRutasPago } from '../routes/pagoRoutes.js';
 import { crearNotificacionesService } from '../services/notificacionesService.js';
+import { crearPushBeams } from '../services/pushBeamsService.js';
 import { crearNotificacionesController } from '../controllers/notificacionesController.js';
 import { registrarRutasNotificaciones } from '../routes/notificacionesRoutes.js';
 import { crearCatalogoPublicoController } from '../controllers/catalogoPublicoController.js';
@@ -132,7 +133,7 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 // TSK-118: "repositorios.restablecimiento" es opcional (leerCuentaParaRestablecer, leerUltimaEmision y actualizarPasswordHash); con el se registran OP7 (POST /api/admin/cuentas/:id/codigo-restablecimiento, permiso cuentas.acceso.restablecer) y OP8 (POST /api/usuarios/restablecimiento) y "entorno" debe traer RESTABLECIMIENTO_CLAVE (minimo 32 caracteres Unicode, distinta de las demas claves); sin el repositorio las rutas no existen y la clave no se exige.
 // TSK-118: "restablecimiento" (parametro) es opcional y solo sustituye el reloj (ahoraSegundos) y el generador del nonce en pruebas.
 // TSK-114: "entorno" debe traer REVOCACION_CLAVE (minimo 32 caracteres Unicode); sin ella la composicion falla cerrada. "repositorios.identidades" debe exponer buscarHashPorId y "repositorios.altas" existeSesionCerrada.
-export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, asistentes, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, restablecimiento: opcionesRestablecimiento, ventas: opcionesVentas, presupuestoAsistentes, entorno = process.env }) {
+export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, asistentes, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, restablecimiento: opcionesRestablecimiento, ventas: opcionesVentas, presupuestoAsistentes, push, entorno = process.env }) {
   // TSK-112: falla cerrada; sin CONFIAR_CLOUDFLARE='true' el origen es siempre la conexion directa y las cabeceras no se leen.
   const resolverOrigen = crearResolvedorOrigen(leerConfiguracionOrigen(entorno));
   // TSK-114: falla cerrada; sin REVOCACION_CLAVE valida no se compone la aplicacion. La clave solo vive en el calculador de huellas.
@@ -318,7 +319,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const consumoAsistentes = presupuestoAsistentes === undefined ? undefined : crearConsumoAsistentesService({ presupuesto: presupuestoAsistentes, autorizarPermisos: sesion.autorizarPermisos });
   if (asistentes !== undefined || consumoAsistentes !== undefined) registrarRutasAsistentes({ app, express, controlador: crearAsistentesController({ sesionUsuario, sesionAdmin: sesion, asistentes, consumo: consumoAsistentes }) });
   if (catalogoPublico !== undefined) registrarRutasCatalogoPublico({ app, controlador: crearCatalogoPublicoController({ catalogo: catalogoPublico }) });
-  if (servicioNotificaciones !== undefined) registrarRutasNotificaciones({ app, controlador: crearNotificacionesController({ sesionUsuario, sesionAdmin: sesion, notificaciones: servicioNotificaciones }) });
+  if (servicioNotificaciones !== undefined) registrarRutasNotificaciones({ app, controlador: crearNotificacionesController({ sesionUsuario, sesionAdmin: sesion, notificaciones: servicioNotificaciones, push: push ?? crearPushBeams() }) });
   if (servicioVerificacionPagos !== undefined) registrarRutasVerificacionPago({ app, express, controlador: crearVerificacionPagoController({ sesion, verificacion: servicioVerificacionPagos }) });
   if (servicioDatosBancarios !== undefined) registrarRutasPago({ app, controlador: crearPagoController({ sesion: sesionUsuario, datosBancarios: servicioDatosBancarios }) });
   if (coberturaValidacion !== undefined) registrarRutasCobertura({ app, express, controlador: crearCoberturaController({ validacion: crearCoberturaValidacionService({ cobertura }) }) });

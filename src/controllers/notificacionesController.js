@@ -1,6 +1,6 @@
 const tokenDe = (req) => /^Bearer ([A-Za-z0-9._-]{20,2000})$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
 
-export function crearNotificacionesController({ sesionUsuario, sesionAdmin, notificaciones }) {
+export function crearNotificacionesController({ sesionUsuario, sesionAdmin, notificaciones, push }) {
   const responderError = (res, error) => {
     const esperado = Boolean(error?.codigo && error?.estado);
     res.set('Cache-Control', 'no-store');
@@ -29,6 +29,10 @@ export function crearNotificacionesController({ sesionUsuario, sesionAdmin, noti
     exigirAdministrador: exigir((token) => sesionAdmin.autenticar(token)),
     listar: manejar(async (req, res) => responder(res, await notificaciones.listar(res.locals.usuario.id_usuario, req.query))),
     marcarLeida: manejar(async (req, res) => responder(res, await notificaciones.marcarLeida(res.locals.usuario.id_usuario, req.params.id))),
-    marcarTodas: manejar(async (req, res) => responder(res, await notificaciones.marcarTodas(res.locals.usuario.id_usuario)))
+    marcarTodas: manejar(async (req, res) => responder(res, await notificaciones.marcarTodas(res.locals.usuario.id_usuario))),
+    ...(push === undefined ? {} : {
+      tokenBeamsUsuario: manejar(async (req, res) => responder(res, push.generarToken({ rol: 'Usuario', idUsuario: res.locals.usuario.id_usuario }))),
+      tokenBeamsAdministrador: manejar(async (req, res) => responder(res, push.generarToken({ rol: 'Administrador', idUsuario: res.locals.usuario.id_usuario })))
+    })
   });
 }

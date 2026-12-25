@@ -47,6 +47,10 @@ test('el arranque real construye con los modelos Sequelize los repositorios de e
   const sequelize = instanciaSinConexion();
   try {
     const { repositorios } = await construirOpcionesComposicion({ sequelize, entorno: {} });
+    const sinPush = await construirOpcionesComposicion({ sequelize, entorno: {} });
+    assert.deepEqual([sinPush.push.configurado, sinPush.pedidos.notificarPush, sinPush.pedidosAdmin.notificarPush, funciones(sinPush.push, ['generarToken', 'notificar'])], [false, undefined, undefined, true]);
+    const conPush = await construirOpcionesComposicion({ sequelize, entorno: { PUSHER_BEAMS_INSTANCE_ID: '11111111-2222-3333-4444-555555555555', PUSHER_BEAMS_SECRET_KEY: 'clave-ficticia-de-prueba' } });
+    assert.deepEqual([conPush.push.configurado, typeof conPush.pedidos.notificarPush, typeof conPush.pedidosAdmin.notificarPush], [true, 'function', 'function']);
     assert.equal(funciones(repositorios.edad, ['buscarUsuarioDestino', 'existeVerificacionPresencial']), true);
     assert.equal(funciones(repositorios.restablecimiento, ['leerCuentaParaRestablecer', 'leerUltimaEmision', 'actualizarPasswordHash']), true);
     assert.equal(funciones(repositorios.identidades, ['buscarIdentidadPorId', 'buscarHashPorId']), true);
@@ -118,6 +122,7 @@ test('la composición real expone las rutas de edad, restablecimiento y canje si
   assert.deepEqual((await pedir('GET', '/api/demo/catalogo'))[0], 503);
   for (const asistente of ['aac-001', 'aac-002', 'aac-003', 'aac-009']) assert.deepEqual(await pedir('POST', `/api/asistentes/${asistente}/consultas`, { mensaje: 'precio del vino' }), [401, { error: 'sesion_no_valida' }], asistente);
   assert.deepEqual((await pedir('GET', '/api/asistentes/aac-001/consultas'))[0], 404);
+  for (const ruta of ['/api/notificaciones/beams-token', '/api/admin/notificaciones/beams-token']) assert.deepEqual(await pedir('GET', ruta), [401, { error: 'sesion_no_valida' }], ruta);
   for (const asistente of ['aac-001', 'aac-003']) assert.deepEqual(await pedir('POST', `/api/asistentes/${asistente}/voz/mensajes`), [401, { error: 'sesion_no_valida' }], asistente);
   assert.deepEqual(await pedir('GET', '/api/admin/asistentes/consumo'), [401, { error: 'sesion_no_valida' }]);
   for (const [metodo, ruta, cuerpo] of [['GET', '/api/admin/iva/tarifas'], ['POST', '/api/admin/iva/tarifas', { tarifa: '15.00', vigente_desde: '2027-01-01' }], ['PATCH', '/api/admin/productos/5/costo', { costo_adquisicion: '1.00' }], ['GET', '/api/admin/gastos'], ['POST', '/api/admin/gastos', { tipo: 'combustible', mes: '2027-01', monto: '10.00' }], ['GET', '/api/admin/inventario/perdidas'], ['GET', '/api/admin/ventas'], ['GET', '/api/admin/ventas/1'], ['POST', '/api/admin/ventas', { lineas: [{ id_producto: '1', cantidad: 1 }], edad_verificada: true, metodo_pago: 'efectivo' }]]) assert.deepEqual(await pedir(metodo, ruta, cuerpo), [401, { error: 'sesion_no_valida' }], `${metodo} ${ruta}`);
