@@ -295,6 +295,6 @@ test('el arranque aislado no se modifica ni se debilita: constantes, guardas y a
 
 test('package.json solo añade el script integracion, sin tocar dependencias', async () => {
   const manifiesto = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.deepEqual(manifiesto.scripts, { test: 'node --test', integracion: 'node scripts/arranqueIntegracion.js' });
+  assert.deepEqual(manifiesto.scripts, { test: 'node --test', integracion: 'node scripts/arranqueIntegracion.js', iniciar: 'node scripts/arranqueLocal.js' });
   assert.deepEqual(Object.keys(manifiesto.dependencies).sort(), ['@pusher/push-notifications-server', 'argon2', 'express', 'jose', 'multer', 'mysql2', 'sequelize']);
 });

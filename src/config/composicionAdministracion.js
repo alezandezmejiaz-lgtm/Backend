@@ -108,7 +108,7 @@ import { crearResolvedorOrigen, leerConfiguracionOrigen } from '../utils/origenC
 const SEGMENTO_NUMERICO = /^[+-]?\d+$/;
 const SEGMENTO_SESION_VOZ = /^[0-9a-f]{32}$/;
 const ORIGENES_CORS_PREDETERMINADOS = Object.freeze(['https://localhost']);
-const FORMATO_ORIGEN_CORS = /^https?:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/;
+const FORMATO_ORIGEN_CORS = /^(https?|capacitor):\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/;
 
 // TSK-116-C1: devuelve la ruta para el registro del servidor sustituyendo por ':id' cada segmento que sea un entero, incluso si llega codificado (%32).
 // Solo sustituye los segmentos enteros por ':id' y conserva los demas segmentos tal cual, por lo que NO garantiza que la ruta no contenga otros identificadores (por ejemplo, codigos o nombres en un segmento no numerico).
