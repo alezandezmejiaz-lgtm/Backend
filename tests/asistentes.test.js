@@ -326,13 +326,15 @@ test('los asistentes no pueden escribir: el servicio solo recibe lecturas, ningÃ
   const fuente = await readFile(new URL('../src/services/asistentesService.js', import.meta.url), 'utf8');
   const controlador = await readFile(new URL('../src/controllers/asistentesController.js', import.meta.url), 'utf8');
   const rutas = await readFile(new URL('../src/routes/asistentesRoutes.js', import.meta.url), 'utf8');
-  assert.deepEqual([...fuente.matchAll(/^import .* from '(.*)';$/gm)].map((c) => c[1]).sort(), ['../utils/identificador.js', './administracionService.js']);
+  assert.deepEqual([...fuente.matchAll(/^import .* from '(.*)';$/gm)].map((c) => c[1]).sort(), ['../utils/audioMensaje.js', '../utils/identificador.js', './administracionService.js']);
   for (const origen of [fuente, controlador, rutas]) {
     assert.equal(/pedidoRepository|pedidoGestion|pagoModel|inventarioRepository|inventarioModel|inventarioService|confirmarPago|descontarStock|actualizarEstado|crearPago|crearPedido|crearMovimiento|\.update\(|\.create\(/.test(origen), false);
     assert.equal(/from 'openai|require\('openai|process\.env|OPENAI_|fetch\(|https?:\/\/|api[_-]?key|sequelize/i.test(origen), false);
   }
   assert.equal(['post', 'put', 'patch', 'delete'].filter((metodo) => new RegExp(`app\\.${metodo}\\(`).test(rutas)).join(), 'post');
-  assert.equal((rutas.match(/app\./g) ?? []).length, 1);
+  assert.equal((rutas.match(/app\./g) ?? []).length, 3);
+  assert.equal((rutas.match(/app\.get\(/g) ?? []).length, 1);
+  assert.equal(/app\.get\('\/api\/admin\/asistentes\/consumo'/.test(rutas), true);
 });
 
 test('el clasificador por reglas es determinista: dentro del dominio de cada asistente y fuera para lo demÃ¡s', () => {
@@ -347,7 +349,7 @@ test('el servicio exige sus dependencias y rechaza puertos mal formados; un clas
   const proveedores = { 'aac-001': async () => null, 'aac-002': async () => null, 'aac-003': async () => null };
   assert.throws(() => crearAsistentesService({}), TypeError);
   assert.throws(() => crearAsistentesService({ proveedores: { 'aac-001': async () => null } }), TypeError);
-  for (const cambio of [{ generador: {} }, { presupuesto: { reservar: async () => ({}) } }, { registrarEvento: 5 }, { clasificador: 5 }, { tiempoMaximoMs: 0 }]) assert.throws(() => crearAsistentesService({ proveedores, ...cambio }), TypeError, JSON.stringify(Object.keys(cambio)));
+  for (const cambio of [{ generador: {} }, { presupuesto: { reservar: async () => ({}) } }, { registrarEvento: 5 }, { clasificador: 5 }, { tiempoMaximoMs: 0 }, { limitePorUsuario: 5 }, { transcriptor: {} }]) assert.throws(() => crearAsistentesService({ proveedores, ...cambio }), TypeError, JSON.stringify(Object.keys(cambio)));
   const actor = { id_usuario: '7', rol: 'Usuario' };
   await assert.rejects(crearAsistentesService({ proveedores, clasificador: () => { throw new Error('x'); } }).consultar(actor, 'aac-001', { mensaje: 'precio' }), { estado: 503, codigo: 'no_disponible' });
   await assert.rejects(crearAsistentesService({ proveedores, clasificador: async () => ({ dentro: false }) }).consultar(actor, 'aac-001', { mensaje: 'precio' }), { estado: 409, codigo: 'fuera_de_dominio' });

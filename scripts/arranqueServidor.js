@@ -80,6 +80,8 @@ import { crearNotificacionesRepository } from '../src/repositories/notificacione
 import { crearIvaCostosRepository } from '../src/repositories/ivaCostosRepository.js';
 import { crearGastosRepository } from '../src/repositories/gastosRepository.js';
 import { crearVentasRepository } from '../src/repositories/ventasRepository.js';
+import { crearPresupuestoAsistentesRepository } from '../src/repositories/presupuestoAsistentesRepository.js';
+import { crearLimitePorUsuario, crearPresupuestoAsistentesService } from '../src/services/presupuestoAsistentesService.js';
 import { crearCatalogoPublicoRepository } from '../src/repositories/catalogoPublicoRepository.js';
 import { crearCatalogoPublicoService } from '../src/services/catalogoPublicoService.js';
 import { crearAsistentesService, crearProveedoresDeContexto, crearRegistroDeEventos } from '../src/services/asistentesService.js';
@@ -419,6 +421,8 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   const verificarEdad = typeof crearVerificadorEdad === 'function' ? crearVerificadorEdad({ usuarioModel: cuentas.usuarioModel }) : undefined;
   const almacenComprobantes = crearAlmacenDesdeEntorno(entorno);
   const catalogoPublicoServicio = crearCatalogoPublicoService({ catalogoService: baseCatalogoService, repositorio: crearCatalogoPublicoRepository({ sequelize }) });
+  const presupuestoAsistentesRepository = crearPresupuestoAsistentesRepository({ sequelize });
+  const presupuestoAsistentes = crearPresupuestoAsistentesService({ repositorio: presupuestoAsistentesRepository, enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   // Entrega lo que recibe componerServidorLocal; «verificarEdad» solo aparece cuando existe.
   return {
     // Repositorios del panel y de sesion.
@@ -426,7 +430,8 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     // Catalogo publico con existencias.
     catalogoService,
     catalogoPublico: catalogoPublicoServicio,
-    asistentes: crearAsistentesService({ proveedores: crearProveedoresDeContexto({ catalogoPublico: catalogoPublicoServicio, pedidoConsulta: crearPedidoConsultaService({ repositorio: pedidoConsultaRepository }) }), registrarEvento: crearRegistroDeEventos({ enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) }) }),
+    asistentes: crearAsistentesService({ proveedores: crearProveedoresDeContexto({ catalogoPublico: catalogoPublicoServicio, pedidoConsulta: crearPedidoConsultaService({ repositorio: pedidoConsultaRepository }) }), registrarEvento: crearRegistroDeEventos({ enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) }), presupuesto: presupuestoAsistentes, limitePorUsuario: crearLimitePorUsuario({ repositorio: presupuestoAsistentesRepository }) }),
+    presupuestoAsistentes,
     // Transaccion gestionada de Sequelize.
     enTransaccion: (trabajo) => sequelize.transaction(trabajo),
     // Almacen local de fotografias.

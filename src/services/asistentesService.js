@@ -1,5 +1,6 @@
 import { ErrorAdministracion } from './administracionService.js';
 import { esIdentificadorValido } from '../utils/identificador.js';
+import { MAXIMO_BYTES_AUDIO, MAXIMO_DURACION_MS, detectarTipoAudio } from '../utils/audioMensaje.js';
 
 export const ASISTENTES = Object.freeze(['aac-001', 'aac-002', 'aac-003']);
 export const MAXIMO_MENSAJE = 500;
@@ -120,8 +121,8 @@ function respuestaValida(valor) {
   return typeof valor === 'string' && valor.isWellFormed() && valor.trim() !== '' && [...valor].length <= MAXIMO_RESPUESTA && !CONTROL.test(valor.replace(/[\n\t]/g, ''));
 }
 
-export function crearAsistentesService({ proveedores, clasificador = clasificarPorReglas, generador, presupuesto, registrarEvento, tiempoMaximoMs = TIEMPO_MAXIMO_PREDETERMINADO_MS } = {}) {
-  if (!ASISTENTES.every((nombre) => typeof proveedores?.[nombre] === 'function') || typeof clasificador !== 'function' || (generador !== undefined && typeof generador?.generar !== 'function') || (presupuesto !== undefined && !['reservar', 'conciliar', 'liberar'].every((nombre) => typeof presupuesto?.[nombre] === 'function')) || (registrarEvento !== undefined && typeof registrarEvento !== 'function') || !Number.isSafeInteger(tiempoMaximoMs) || tiempoMaximoMs < 1) throw new TypeError('Dependencias de asistentes incompletas.');
+export function crearAsistentesService({ proveedores, clasificador = clasificarPorReglas, generador, transcriptor, presupuesto, limitePorUsuario, registrarEvento, tiempoMaximoMs = TIEMPO_MAXIMO_PREDETERMINADO_MS } = {}) {
+  if (!ASISTENTES.every((nombre) => typeof proveedores?.[nombre] === 'function') || typeof clasificador !== 'function' || (generador !== undefined && typeof generador?.generar !== 'function') || (presupuesto !== undefined && !['reservar', 'conciliar', 'liberar'].every((nombre) => typeof presupuesto?.[nombre] === 'function')) || (registrarEvento !== undefined && typeof registrarEvento !== 'function') || (limitePorUsuario !== undefined && typeof limitePorUsuario !== 'function') || (transcriptor !== undefined && typeof transcriptor?.transcribir !== 'function') || !Number.isSafeInteger(tiempoMaximoMs) || tiempoMaximoMs < 1) throw new TypeError('Dependencias de asistentes incompletas.');
 
   async function evento(datos, { obligatorio = false } = {}) {
     if (registrarEvento === undefined) return;
@@ -134,12 +135,29 @@ export function crearAsistentesService({ proveedores, clasificador = clasificarP
 
   const sistema = (respuesta, asistente) => ({ respuesta, asistente, origen: 'sistema' });
 
-  async function generarConLimite(entrada) {
+  const generarConLimite = (entrada) => conTiempo((signal) => generador.generar({ ...entrada, signal }));
+
+  async function aplicarLimite(idUsuario) {
+    if (limitePorUsuario === undefined) return;
+    let veredicto;
+    try {
+      veredicto = await limitePorUsuario({ idUsuario });
+    } catch {
+      throw noDisponible();
+    }
+    if (veredicto === null || typeof veredicto !== 'object' || typeof veredicto.permitido !== 'boolean') throw noDisponible();
+    if (veredicto.permitido) return;
+    const rechazo = new ErrorAdministracion(429, 'demasiadas_solicitudes');
+    if (Number.isSafeInteger(veredicto.reintentarEn) && veredicto.reintentarEn >= 1) rechazo.retryAfter = veredicto.reintentarEn;
+    throw rechazo;
+  }
+
+  async function conTiempo(operacion) {
     const controlador = new AbortController();
     let temporizador;
     try {
       return await Promise.race([
-        generador.generar({ ...entrada, signal: controlador.signal }),
+        operacion(controlador.signal),
         new Promise((_, rechazar) => { temporizador = setTimeout(() => { controlador.abort(); rechazar(new Error('tiempo')); }, tiempoMaximoMs); })
       ]);
     } finally {
@@ -153,6 +171,7 @@ export function crearAsistentesService({ proveedores, clasificador = clasificarP
     if (actor?.rol !== 'Usuario') throw new ErrorAdministracion(403, 'sin_permiso');
     const idUsuario = actor.id_usuario;
     if (!esIdentificadorValido(idUsuario)) throw new ErrorAdministracion(401, 'sesion_no_valida');
+    await aplicarLimite(idUsuario);
     let clasificacion;
     try {
       clasificacion = await clasificador({ asistente, mensaje });
@@ -163,8 +182,13 @@ export function crearAsistentesService({ proveedores, clasificador = clasificarP
       await evento({ idUsuario, asistente, resultado: 'fuera_de_dominio' });
       throw new ErrorAdministracion(409, 'fuera_de_dominio');
     }
+    return responder({ idUsuario, asistente, mensaje, clasificacion, modalidad: 'texto' });
+  }
+
+  async function responder({ idUsuario, asistente, mensaje, clasificacion, modalidad }) {
+    const conModalidad = (datos) => (modalidad === 'texto' ? datos : { ...datos, modalidad });
     if (asistente === 'aac-003') {
-      await evento({ idUsuario, asistente, resultado: 'derivada_soporte' });
+      await evento(conModalidad({ idUsuario, asistente, resultado: 'derivada_soporte' }));
       return sistema(TEXTO_DERIVACION, asistente);
     }
     if (generador === undefined || presupuesto === undefined) throw new ErrorAdministracion(503, 'asistente_no_configurado');
@@ -175,7 +199,7 @@ export function crearAsistentesService({ proveedores, clasificador = clasificarP
       throw noDisponible();
     }
     if (contexto === null || contexto === undefined) {
-      await evento({ idUsuario, asistente, resultado: 'sin_contexto' });
+      await evento(conModalidad({ idUsuario, asistente, resultado: 'sin_contexto' }));
       return sistema(asistente === 'aac-001' ? TEXTO_SIN_PRODUCTO : TEXTO_SIN_PEDIDO, asistente);
     }
     const instrucciones = INSTRUCCIONES[asistente];
@@ -183,12 +207,13 @@ export function crearAsistentesService({ proveedores, clasificador = clasificarP
     let reserva;
     try {
       reserva = await presupuesto.reservar({ idUsuario, asistente, modalidad: 'texto', estimado });
-    } catch {
+    } catch (error) {
+      if (error instanceof ErrorAdministracion) throw error;
       throw noDisponible();
     }
     if (reserva === null || typeof reserva !== 'object' || typeof reserva.reservado !== 'boolean') throw noDisponible();
     if (reserva.reservado !== true) {
-      await evento({ idUsuario, asistente, resultado: 'presupuesto_agotado' });
+      await evento(conModalidad({ idUsuario, asistente, resultado: 'presupuesto_agotado' }));
       throw new ErrorAdministracion(429, 'presupuesto_agotado');
     }
     let resultado;
@@ -196,18 +221,77 @@ export function crearAsistentesService({ proveedores, clasificador = clasificarP
       resultado = await generarConLimite({ asistente, instrucciones, mensaje, contexto });
     } catch {
       await Promise.resolve().then(() => presupuesto.liberar({ id: reserva.id })).catch(() => {});
-      await evento({ idUsuario, asistente, resultado: 'error_proveedor', estimado });
+      await evento(conModalidad({ idUsuario, asistente, resultado: 'error_proveedor', estimado }));
       throw new ErrorAdministracion(503, 'asistente_no_disponible');
     }
     const real = Number.isSafeInteger(resultado?.uso?.tokens) && resultado.uso.tokens >= 0 ? resultado.uso.tokens : estimado;
     await Promise.resolve().then(() => presupuesto.conciliar({ id: reserva.id, real })).catch(() => {});
     const conforme = respuestaValida(resultado?.texto);
-    await evento({ idUsuario, asistente, resultado: conforme ? 'generada' : 'respuesta_no_conforme', estimado, real }, { obligatorio: true });
+    await evento(conModalidad({ idUsuario, asistente, resultado: conforme ? 'generada' : 'respuesta_no_conforme', estimado, real }), { obligatorio: true });
     if (!conforme) return sistema(TEXTO_NO_CONFORME, asistente);
     return { respuesta: resultado.texto.trim(), asistente, origen: 'asistente_ia' };
   }
 
-  return Object.freeze({ consultar });
+  function validarAudio(audio) {
+    if (audio === null || typeof audio !== 'object' || !Buffer.isBuffer(audio.buffer) || audio.buffer.length < 1 || !Number.isSafeInteger(audio.duracionMs) || audio.duracionMs < 1) throw invalida();
+    if (audio.buffer.length > MAXIMO_BYTES_AUDIO) throw new ErrorAdministracion(413, 'audio_demasiado_grande');
+    if (detectarTipoAudio(audio.buffer) === null) throw new ErrorAdministracion(415, 'tipo_audio_no_permitido');
+    if (audio.duracionMs > MAXIMO_DURACION_MS) throw new ErrorAdministracion(422, 'duracion_excedida');
+  }
+
+  const transcripcionValida = (texto) => typeof texto === 'string' && texto.isWellFormed() && !CONTROL.test(texto) && texto.trim() !== '' && [...texto].length <= MAXIMO_MENSAJE;
+
+  async function consultarVoz(actor, asistente, audio) {
+    if (!ASISTENTES.includes(asistente)) throw invalida();
+    if (actor?.rol !== 'Usuario') throw new ErrorAdministracion(403, 'sin_permiso');
+    const idUsuario = actor.id_usuario;
+    if (!esIdentificadorValido(idUsuario)) throw new ErrorAdministracion(401, 'sesion_no_valida');
+    validarAudio(audio);
+    await aplicarLimite(idUsuario);
+    if (transcriptor === undefined || generador === undefined || presupuesto === undefined) throw new ErrorAdministracion(503, 'asistente_no_configurado');
+    const modalidad = 'voz_grabada';
+    const conModalidad = (datos) => ({ ...datos, modalidad });
+    let reserva;
+    try {
+      reserva = await presupuesto.reservar({ idUsuario, asistente, modalidad: 'transcripcion', estimado: audio.duracionMs });
+    } catch (error) {
+      if (error instanceof ErrorAdministracion) throw error;
+      throw noDisponible();
+    }
+    if (reserva === null || typeof reserva !== 'object' || typeof reserva.reservado !== 'boolean') throw noDisponible();
+    if (reserva.reservado !== true) {
+      await evento(conModalidad({ idUsuario, asistente, resultado: 'presupuesto_agotado' }));
+      throw new ErrorAdministracion(429, 'presupuesto_agotado');
+    }
+    let transcripcion;
+    try {
+      transcripcion = await conTiempo((signal) => transcriptor.transcribir({ audio: audio.buffer, duracionMs: audio.duracionMs, signal }));
+    } catch {
+      await Promise.resolve().then(() => presupuesto.liberar({ id: reserva.id })).catch(() => {});
+      await evento(conModalidad({ idUsuario, asistente, resultado: 'error_proveedor', estimado: audio.duracionMs }));
+      throw new ErrorAdministracion(503, 'asistente_no_disponible');
+    }
+    const real = Number.isSafeInteger(transcripcion?.uso?.unidades) && transcripcion.uso.unidades >= 0 ? transcripcion.uso.unidades : audio.duracionMs;
+    await Promise.resolve().then(() => presupuesto.conciliar({ id: reserva.id, real })).catch(() => {});
+    const mensaje = transcripcion?.texto;
+    if (!transcripcionValida(mensaje)) {
+      await evento(conModalidad({ idUsuario, asistente, resultado: 'transcripcion_no_valida', estimado: audio.duracionMs, real }));
+      throw new ErrorAdministracion(422, 'transcripcion_no_valida');
+    }
+    let clasificacion;
+    try {
+      clasificacion = await clasificador({ asistente, mensaje });
+    } catch {
+      throw noDisponible();
+    }
+    if (clasificacion === null || typeof clasificacion !== 'object' || clasificacion.dentro !== true) {
+      await evento(conModalidad({ idUsuario, asistente, resultado: 'fuera_de_dominio', estimado: audio.duracionMs, real }));
+      throw new ErrorAdministracion(409, 'fuera_de_dominio');
+    }
+    return responder({ idUsuario, asistente, mensaje, clasificacion, modalidad });
+  }
+
+  return Object.freeze({ consultar, consultarVoz });
 }
 
 export function crearRegistroDeEventos({ enTransaccion, crearAuditoria, ahora = () => new Date() } = {}) {
