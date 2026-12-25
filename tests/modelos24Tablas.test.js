@@ -193,7 +193,8 @@ test('migración 001: exactamente 3 CREATE TABLE, ALTER TABLE solo de productos,
   assert.match(bruto, /Verificacion previa: debe devolver 21/);
   assert.match(bruto, /Verificacion final: debe devolver 24/);
   const propuesta = normalizar(await leer('../docs/propuestas/migracion-21-a-24.sql'));
-  assert.equal(bruto.endsWith(propuesta), true);
+  assert.equal(bruto.endsWith(propuesta.replace('USE licoreria_junin_currinchero_v32;\n', '')), true);
+  assert.equal(/^\s*USE\s/im.test(sql), false);
 });
 
 test('esquema de 24 tablas: 24 CREATE TABLE, 8 ENUM sin cambios, columnas nuevas y copia fiel de la propuesta aprobada', async () => {

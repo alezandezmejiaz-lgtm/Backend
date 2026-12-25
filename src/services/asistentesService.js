@@ -12,6 +12,7 @@ export const TEXTO_SIN_PEDIDO = 'No encontré un pedido tuyo con esos datos.';
 export const TEXTO_NO_CONFORME = 'No pude preparar una respuesta válida. Intenta reformular tu consulta.';
 export const VENCIMIENTO_VOZ_PREDETERMINADO_MS = 300000;
 export const DURACION_MAXIMA_VOZ_PREDETERMINADA_MS = 120000;
+export const MARGEN_RESERVA_VOZ_PREDETERMINADO_MS = 60000;
 
 const MODALIDAD_VOZ_TIEMPO_REAL = 'voz_tiempo_real';
 const ACCION_SESION_VOZ = 'sesion_voz_asistente';
@@ -159,9 +160,9 @@ function respuestaValida(valor) {
   return typeof valor === 'string' && valor.isWellFormed() && valor.trim() !== '' && [...valor].length <= MAXIMO_RESPUESTA && !CONTROL.test(valor.replace(/[\n\t]/g, ''));
 }
 
-export function crearAsistentesService({ proveedores, clasificador = clasificarPorReglas, generador, transcriptor, presupuesto, limitePorUsuario, registrarEvento, tiempoMaximoMs = TIEMPO_MAXIMO_PREDETERMINADO_MS, proveedorVozTiempoReal, vencimientoVozMs = VENCIMIENTO_VOZ_PREDETERMINADO_MS, duracionMaximaVozMs = DURACION_MAXIMA_VOZ_PREDETERMINADA_MS, ahora = () => new Date(), generarIdSesion = () => globalThis.crypto.randomUUID().replaceAll('-', ''), programar = (accion, ms) => { const temporizador = setTimeout(accion, ms); temporizador.unref?.(); return temporizador; }, cancelar = (temporizador) => clearTimeout(temporizador) } = {}) {
+export function crearAsistentesService({ proveedores, clasificador = clasificarPorReglas, generador, transcriptor, presupuesto, limitePorUsuario, registrarEvento, tiempoMaximoMs = TIEMPO_MAXIMO_PREDETERMINADO_MS, proveedorVozTiempoReal, vencimientoVozMs = VENCIMIENTO_VOZ_PREDETERMINADO_MS, duracionMaximaVozMs = DURACION_MAXIMA_VOZ_PREDETERMINADA_MS, margenReservaVozMs = MARGEN_RESERVA_VOZ_PREDETERMINADO_MS, ahora = () => new Date(), generarIdSesion = () => globalThis.crypto.randomUUID().replaceAll('-', ''), programar = (accion, ms) => { const temporizador = setTimeout(accion, ms); temporizador.unref?.(); return temporizador; }, cancelar = (temporizador) => clearTimeout(temporizador) } = {}) {
   if (!ASISTENTES.every((nombre) => typeof proveedores?.[nombre] === 'function') || typeof clasificador !== 'function' || (generador !== undefined && typeof generador?.generar !== 'function') || (presupuesto !== undefined && !['reservar', 'conciliar', 'liberar'].every((nombre) => typeof presupuesto?.[nombre] === 'function')) || (registrarEvento !== undefined && typeof registrarEvento !== 'function') || (limitePorUsuario !== undefined && typeof limitePorUsuario !== 'function') || (transcriptor !== undefined && typeof transcriptor?.transcribir !== 'function') || !Number.isSafeInteger(tiempoMaximoMs) || tiempoMaximoMs < 1) throw new TypeError('Dependencias de asistentes incompletas.');
-  if ((proveedorVozTiempoReal !== undefined && !['crearSesion', 'cerrar'].every((nombre) => typeof proveedorVozTiempoReal?.[nombre] === 'function')) || !Number.isSafeInteger(vencimientoVozMs) || vencimientoVozMs < 1 || !Number.isSafeInteger(duracionMaximaVozMs) || duracionMaximaVozMs < 1 || ![ahora, generarIdSesion, programar, cancelar].every((operacion) => typeof operacion === 'function')) throw new TypeError('Dependencias de voz en tiempo real incompletas.');
+  if ((proveedorVozTiempoReal !== undefined && !['crearSesion', 'cerrar'].every((nombre) => typeof proveedorVozTiempoReal?.[nombre] === 'function')) || !Number.isSafeInteger(vencimientoVozMs) || vencimientoVozMs < 1 || !Number.isSafeInteger(duracionMaximaVozMs) || duracionMaximaVozMs < 1 || !Number.isSafeInteger(margenReservaVozMs) || margenReservaVozMs < 0 || vencimientoVozMs + margenReservaVozMs < 60000 || vencimientoVozMs + margenReservaVozMs > 86400000 || ![ahora, generarIdSesion, programar, cancelar].every((operacion) => typeof operacion === 'function')) throw new TypeError('Dependencias de voz en tiempo real incompletas.');
 
   async function evento(datos, { obligatorio = false } = {}) {
     if (registrarEvento === undefined) return;
@@ -409,7 +410,7 @@ export function crearAsistentesService({ proveedores, clasificador = clasificarP
       await aplicarLimite(idUsuario);
       let reserva;
       try {
-        reserva = await presupuesto.reservar({ idUsuario, asistente, modalidad: 'transcripcion', estimado: duracionMaximaVozMs });
+        reserva = await presupuesto.reservar({ idUsuario, asistente, modalidad: 'transcripcion', estimado: duracionMaximaVozMs, ttlMs: vencimientoVozMs + margenReservaVozMs });
       } catch (error) {
         if (error instanceof ErrorAdministracion) throw error;
         throw noDisponible();

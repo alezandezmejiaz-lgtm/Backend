@@ -5,6 +5,7 @@ const ERRNO_ESPERA = 1205;
 const FORMATO_ENTERO = /^[0-9]{1,18}$/;
 const FORMATO_ID_RESERVA = /^[0-9a-f]{32}$/;
 const MAXIMO_EVENTOS_VENTANA = 100;
+const MAXIMO_RESERVAS_BARRIDO = 100;
 
 export class ErrorPresupuestoAsistentesRepository extends Error {
   constructor(codigo) {
@@ -96,6 +97,27 @@ export function crearPresupuestoAsistentesRepository({ sequelize } = {}) {
     }, 'consulta_fallida');
   }
 
+  async function listarReservasVencibles({ hasta, limite } = {}, transaction) {
+    exigirTransaccion(transaction);
+    if (!fechaValida(hasta) || !Number.isSafeInteger(limite) || limite < 1 || limite > MAXIMO_RESERVAS_BARRIDO) throw new ErrorPresupuestoAsistentesRepository('entrada_invalida');
+    return ejecutar(async () => {
+      const filas = await consultar(`SELECT a.id_usuario, a.fecha, a.detalle FROM auditorias a WHERE a.entidad = 'ia' AND a.accion = 'ia_reserva' AND a.fecha <= $hasta AND NOT EXISTS (SELECT 1 FROM auditorias c WHERE c.entidad = 'ia' AND c.accion IN ('ia_consumo', 'ia_liberacion') AND ${ID_RESERVA_SQL('c')} = ${ID_RESERVA_SQL('a')}) ORDER BY a.fecha ASC, a.id_auditoria ASC LIMIT ${limite}`, { hasta }, transaction);
+      const reservas = [];
+      for (const fila of filas) {
+        try {
+          const detalle = aObjeto(fila.detalle);
+          const fecha = fila.fecha instanceof Date ? fila.fecha : new Date(fila.fecha);
+          const ttl = detalle.ttl_ms === undefined || detalle.ttl_ms === null ? null : Number(detalle.ttl_ms);
+          if (typeof detalle.id_reserva !== 'string' || !FORMATO_ID_RESERVA.test(detalle.id_reserva) || !fechaValida(fecha) || (ttl !== null && (!Number.isSafeInteger(ttl) || ttl < 1))) continue;
+          reservas.push({ idReserva: detalle.id_reserva, idUsuario: fila.id_usuario === null || fila.id_usuario === undefined ? null : String(fila.id_usuario), fecha, micro: aMicro(detalle.micro), modalidad: String(detalle.modalidad), asistente: String(detalle.asistente), ttlMs: ttl });
+        } catch {
+          continue;
+        }
+      }
+      return reservas;
+    }, 'consulta_fallida');
+  }
+
   async function contarConsultasPorAsistente({ inicio, fin } = {}) {
     if (!fechaValida(inicio) || !fechaValida(fin)) throw new ErrorPresupuestoAsistentesRepository('entrada_invalida');
     return ejecutar(async () => {
@@ -116,5 +138,5 @@ export function crearPresupuestoAsistentesRepository({ sequelize } = {}) {
     }, 'consulta_fallida');
   }
 
-  return Object.freeze({ bloquearConfiguracion, resumirMes, existeAlerta, leerReserva, contarConsultasPorAsistente, listarConsultasUsuario });
+  return Object.freeze({ bloquearConfiguracion, resumirMes, existeAlerta, leerReserva, listarReservasVencibles, contarConsultasPorAsistente, listarConsultasUsuario });
 }

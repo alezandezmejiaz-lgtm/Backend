@@ -86,7 +86,8 @@ test('la composición real expone las rutas de edad, restablecimiento y canje si
   assert.deepEqual([opciones.pedidos.cancelacionUsuario, typeof opciones.pedidos.repositorio.leerStockProducto], [true, 'function']);
   assert.equal(funciones(opciones.catalogoPublico, ['listarCategorias', 'listarProductos', 'obtenerProducto']), true);
   assert.equal(funciones(opciones.asistentes, ['consultar', 'consultarVoz', 'abrirSesionVoz', 'cerrarSesionVoz']), true);
-  assert.equal(funciones(opciones.presupuestoAsistentes, ['reservar', 'conciliar', 'liberar', 'consultarConsumo']), true);
+  assert.equal(funciones(opciones.presupuestoAsistentes, ['reservar', 'conciliar', 'liberar', 'barrerReservasVencidas', 'consultarConsumo']), true);
+  assert.equal(opciones.presupuestoAsistentes.estimadorConfigurado, false);
   assert.deepEqual([opciones.pedidos.comprobantes, typeof opciones.pedidos.repositorio.crearPagoBancaMovil, typeof opciones.pedidos.repositorio.crearComprobante], [undefined, 'function', 'function']);
   const app = await componerServidorLocal({ express, ...opciones, entorno: entornoCompleto() });
   const servidor = await abrirServidorLocal(app, t);

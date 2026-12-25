@@ -294,6 +294,24 @@ test('vencimiento: el temporizador cierra y concilia la sesión; un nuevo POST t
   assert.equal((await lazo.cerrar(tokenLazo, primera)).cuerpo.idempotente, true);
 });
 
+test('la reserva de la sesión lleva su TTL (vigencia más margen) y, si el barrido la consolida antes del cierre, el cierre no duplica el consumo y la sesión se cierra de forma coherente', async (t) => {
+  const m = await montar(t);
+  const token = await m.usuario();
+  const { id_sesion: id } = (await m.abrir(token)).cuerpo;
+  assert.equal(m.libro.por('ia_reserva')[0].detalle.ttl_ms, 360000);
+  m.reloj.ms += 359000;
+  assert.deepEqual(await m.presupuesto.barrerReservasVencidas(), { barridas: 0 });
+  m.reloj.ms += 2000;
+  assert.deepEqual(await m.presupuesto.barrerReservasVencidas(), { barridas: 1 });
+  assert.deepEqual(m.libro.por('ia_consumo').map((f) => [f.detalle.origen, f.detalle.micro, f.detalle.liberado]), [['vencida_conservadora', 1200000, false]]);
+  const r = await m.cerrar(token, id);
+  assert.deepEqual([r.estado, r.cuerpo.idempotente], [200, false]);
+  assert.deepEqual([m.proveedor.cierres.length, m.libro.por('ia_consumo').length, m.libro.por('ia_liberacion').length], [1, 1, 0]);
+  assert.equal(m.libro.por('sesion_voz_asistente').length, 1);
+  assert.equal((await m.abrir(token)).estado, 201);
+  assert.equal(m.libro.por('ia_reserva').length, 2);
+});
+
 test('límites configurables: la duración máxima fija la reserva y el vencimiento fija la vigencia', async (t) => {
   const m = await montar(t, { duracionMaximaVozMs: 60000, vencimientoVozMs: 120000 });
   const r = await m.abrir(await m.usuario());

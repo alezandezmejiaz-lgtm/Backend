@@ -84,7 +84,7 @@ import { crearPushBeamsDesdeEntorno } from '../src/services/pushBeamsService.js'
 import { definirModelosSoporte } from '../src/models/soporteModels.js';
 import { crearSoporteRepository } from '../src/repositories/soporteRepository.js';
 import { crearPresupuestoAsistentesRepository } from '../src/repositories/presupuestoAsistentesRepository.js';
-import { crearLimitePorUsuario, crearPresupuestoAsistentesService } from '../src/services/presupuestoAsistentesService.js';
+import { crearBarridoPeriodico, crearLimitePorUsuario, crearPresupuestoAsistentesService } from '../src/services/presupuestoAsistentesService.js';
 import { crearCatalogoPublicoRepository } from '../src/repositories/catalogoPublicoRepository.js';
 import { crearCatalogoPublicoService } from '../src/services/catalogoPublicoService.js';
 import { crearAsistentesService, crearProveedoresDeContexto, crearRegistroDeEventos } from '../src/services/asistentesService.js';
@@ -429,6 +429,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   const push = crearPushBeamsDesdeEntorno(entorno);
   const presupuestoAsistentesRepository = crearPresupuestoAsistentesRepository({ sequelize });
   const presupuestoAsistentes = crearPresupuestoAsistentesService({ repositorio: presupuestoAsistentesRepository, enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
+    crearBarridoPeriodico({ presupuesto: presupuestoAsistentes }).iniciar();
   // Entrega lo que recibe componerServidorLocal; «verificarEdad» solo aparece cuando existe.
   return {
     // Repositorios del panel y de sesion.

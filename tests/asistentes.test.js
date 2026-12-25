@@ -355,6 +355,7 @@ test('el servicio exige sus dependencias y rechaza puertos mal formados; un clas
   assert.throws(() => crearAsistentesService({}), TypeError);
   assert.throws(() => crearAsistentesService({ proveedores: { 'aac-001': async () => null } }), TypeError);
   for (const cambio of [{ generador: {} }, { presupuesto: { reservar: async () => ({}) } }, { registrarEvento: 5 }, { clasificador: 5 }, { tiempoMaximoMs: 0 }, { limitePorUsuario: 5 }, { transcriptor: {} }]) assert.throws(() => crearAsistentesService({ proveedores, ...cambio }), TypeError, JSON.stringify(Object.keys(cambio)));
+  for (const cambio of [{ margenReservaVozMs: -1 }, { margenReservaVozMs: 1.5 }, { margenReservaVozMs: 86400000 }, { vencimientoVozMs: 86400001 }]) assert.throws(() => crearAsistentesService({ proveedores, ...cambio }), TypeError, JSON.stringify(cambio));
   const actor = { id_usuario: '7', rol: 'Usuario' };
   await assert.rejects(crearAsistentesService({ proveedores, clasificador: () => { throw new Error('x'); } }).consultar(actor, 'aac-001', { mensaje: 'precio' }), { estado: 503, codigo: 'no_disponible' });
   await assert.rejects(crearAsistentesService({ proveedores, clasificador: async () => ({ dentro: false }) }).consultar(actor, 'aac-001', { mensaje: 'precio' }), { estado: 409, codigo: 'fuera_de_dominio' });

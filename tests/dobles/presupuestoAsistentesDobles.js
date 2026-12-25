@@ -64,6 +64,15 @@ export function crearLibroIa({ sinConfiguracion = false, fallos = {} } = {}) {
       if (reserva === undefined) return null;
       return { idUsuario: reserva.id_usuario === null ? null : String(reserva.id_usuario), micro: BigInt(reserva.detalle.micro), modalidad: reserva.detalle.modalidad, asistente: reserva.detalle.asistente, cerrada: cierres(t).some((c) => idReserva(c) === id) };
     },
+    async listarReservasVencibles({ hasta, limite }, t) {
+      pasar('listarReservasVencibles', [{ hasta, limite }]);
+      const cerradas = new Set(cierres(t).map(idReserva));
+      return visibles(t)
+        .filter((f) => f.entidad === 'ia' && f.accion === 'ia_reserva' && f.fecha <= hasta && !cerradas.has(idReserva(f)))
+        .sort((a, b) => a.fecha - b.fecha || Number(a.id_auditoria) - Number(b.id_auditoria))
+        .slice(0, limite)
+        .map((f) => ({ idReserva: idReserva(f), idUsuario: f.id_usuario === null ? null : String(f.id_usuario), fecha: f.fecha, micro: BigInt(f.detalle.micro), modalidad: f.detalle.modalidad, asistente: f.detalle.asistente, ttlMs: f.detalle.ttl_ms ?? null }));
+    },
     async contarConsultasPorAsistente({ inicio, fin }) {
       pasar('contarConsultasPorAsistente', []);
       const conteo = new Map();

@@ -112,7 +112,7 @@ test('lista con solo clientes.consultar: datos mínimos, solo rol Usuario, sin c
   const r = await pedir('GET', BASE, { token });
   assert.deepEqual([r.estado, r.cabeceras.get('cache-control'), r.cuerpo.pagina, r.cuerpo.limite, r.cuerpo.total], [200, 'no-store', 1, 20, 3]);
   assert.deepEqual(r.cuerpo.clientes, [
-    { id_usuario: '2', nombre_completo: 'Ana Lopez', estado: 'activo', fecha_registro: '2026-01-01T00:00:00.000Z', numero_pedidos: 7 },
+    { id_usuario: '2', nombre_completo: 'Ana Lopez', estado: 'activo', fecha_registro: '2026-01-01T00:00:00.000Z', numero_pedidos: 4 },
     { id_usuario: '3', nombre_completo: 'Beto_Perez', estado: 'inactivo', fecha_registro: '2026-01-01T00:00:00.000Z', numero_pedidos: 1 },
     { id_usuario: '4', nombre_completo: '100%_Carlos', estado: 'bloqueado', fecha_registro: '2026-01-01T00:00:00.000Z', numero_pedidos: 0 }
   ]);
@@ -267,6 +267,7 @@ test('servicio y repositorio: dependencias incompletas, consultas con bind sobre
   assert.deepEqual([consultas[0][1].bind.rol, consultas[0][1].bind.q, consultas[0][1].bind.estado, consultas[0][0].includes('LIMIT 10 OFFSET 10'), consultas[0][0].includes('password_hash'), consultas[0][0].includes('fecha_nacimiento'), consultas[0][0].includes('u.correo')], ['Usuario', '%100\\%\\_%', 'activo', true, false, false, true]);
   await repositorio.listarClientes({ pagina: 1, limite: 5 });
   assert.equal(consultas[2][0].includes('u.correo'), false);
+  assert.deepEqual([consultas[0][0].includes("p.estado = 'entregado') AS numero_pedidos"), consultas[2][0].includes("p.estado = 'entregado') AS numero_pedidos")], [true, true]);
   await assert.rejects(repositorio.listarClientes({ pagina: 0, limite: 5 }), { codigo: 'entrada_invalida' });
   await assert.rejects(repositorio.listarClientes({ pagina: 1, limite: 101 }), { codigo: 'entrada_invalida' });
   await assert.rejects(repositorio.listarClientes({ estado: 'x', pagina: 1, limite: 5 }), { codigo: 'entrada_invalida' });

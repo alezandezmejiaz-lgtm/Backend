@@ -24,7 +24,7 @@ export function crearAlmacenClientes({ cuentas, permisos, rolPermisos, auditoria
         .sort((a, b) => Number(a.id_usuario) - Number(b.id_usuario));
       return {
         total: filtradas.length,
-        filas: filtradas.slice((pagina - 1) * limite, pagina * limite).map((c) => ({ id_usuario: c.id_usuario, nombre_completo: c.nombre_completo, estado: c.estado, fecha_registro: c.created_at.toISOString(), numero_pedidos: pedidos.filter((p) => p.id_usuario === c.id_usuario).length, ...(conContacto ? contacto(c) : {}) }))
+        filas: filtradas.slice((pagina - 1) * limite, pagina * limite).map((c) => ({ id_usuario: c.id_usuario, nombre_completo: c.nombre_completo, estado: c.estado, fecha_registro: c.created_at.toISOString(), numero_pedidos: numeroPedidos(c.id_usuario), ...(conContacto ? contacto(c) : {}) }))
       };
     },
     async leerCliente(id, { contacto: conContacto = false } = {}) {

@@ -81,7 +81,7 @@ export function crearClientesRepository({ sequelize } = {}) {
       }
       const donde = ` WHERE ${condiciones.join(' AND ')}`;
       const columnas = contacto ? ', u.correo, u.telefono' : '';
-      const filas = await consultar(`SELECT u.id_usuario, u.nombre_completo, u.estado, u.created_at, (SELECT COUNT(*) FROM pedidos p WHERE p.id_usuario = u.id_usuario) AS numero_pedidos${columnas}${base}${donde} ORDER BY u.id_usuario ASC LIMIT ${limite} OFFSET ${(pagina - 1) * limite}`, bind);
+      const filas = await consultar(`SELECT u.id_usuario, u.nombre_completo, u.estado, u.created_at, (SELECT COUNT(*) FROM pedidos p WHERE p.id_usuario = u.id_usuario AND p.estado = 'entregado') AS numero_pedidos${columnas}${base}${donde} ORDER BY u.id_usuario ASC LIMIT ${limite} OFFSET ${(pagina - 1) * limite}`, bind);
       const conteo = await consultar(`SELECT COUNT(*) AS total${base}${donde}`, bind);
       return {
         total: aEntero(conteo[0]?.total),
