@@ -8,6 +8,7 @@ const ESTADOS_CUENTA = Object.freeze(['activo', 'inactivo', 'bloqueado']);
 const ESTADOS_PEDIDO = Object.freeze(['pendiente', 'confirmado', 'en_preparacion', 'preparado', 'entregado', 'cancelado']);
 const COLUMNAS_EDITABLES = Object.freeze(['nombre_completo', 'telefono']);
 const MAXIMO_DIRECCIONES = 20;
+const MAXIMO_NOTA_SQL = 4000;
 
 export class ErrorClientesRepository extends Error {
   constructor(codigo) {
@@ -100,7 +101,7 @@ export function crearClientesRepository({ sequelize } = {}) {
     exigirIdentificador(idUsuario);
     return ejecutar(async () => {
       const columnas = contacto ? ', u.correo, u.telefono' : '';
-      const filas = await consultar(`SELECT u.id_usuario, u.nombre_completo, u.estado, u.created_at, u.updated_at, (SELECT COUNT(*) FROM pedidos p WHERE p.id_usuario = u.id_usuario) AS numero_pedidos, (SELECT COALESCE(SUM(p.total), 0) FROM pedidos p WHERE p.id_usuario = u.id_usuario AND p.estado <> 'cancelado') AS monto_total${columnas}${base} WHERE u.id_usuario = CAST($idUsuario AS SIGNED) AND r.nombre = $rol`, { idUsuario, rol: ROL_CLIENTE });
+      const filas = await consultar(`SELECT u.id_usuario, u.nombre_completo, u.estado, u.created_at, u.updated_at, (SELECT COUNT(*) FROM pedidos p WHERE p.id_usuario = u.id_usuario AND p.estado = 'entregado') AS numero_pedidos, (SELECT COALESCE(SUM(p.total), 0) FROM pedidos p WHERE p.id_usuario = u.id_usuario AND p.estado = 'entregado') AS monto_total${columnas}${base} WHERE u.id_usuario = CAST($idUsuario AS SIGNED) AND r.nombre = $rol`, { idUsuario, rol: ROL_CLIENTE });
       const fila = filas[0];
       if (fila === undefined) return null;
       return {
@@ -172,5 +173,32 @@ export function crearClientesRepository({ sequelize } = {}) {
     }, 'escritura_fallida');
   }
 
-  return Object.freeze({ listarClientes, leerCliente, listarDirecciones, listarPedidos, leerClienteBloqueado, actualizarCliente });
+  async function leerNota(idUsuario) {
+    exigirIdentificador(idUsuario);
+    return ejecutar(async () => {
+      const filas = await consultar(`SELECT u.nota_administrativa${base} WHERE u.id_usuario = CAST($idUsuario AS SIGNED) AND r.nombre = $rol`, { idUsuario, rol: ROL_CLIENTE });
+      return filas[0] === undefined ? null : { nota: aTexto(filas[0].nota_administrativa) };
+    }, 'consulta_fallida');
+  }
+
+  async function leerNotaBloqueada(idUsuario, transaction) {
+    exigirTransaccion(transaction);
+    exigirIdentificador(idUsuario);
+    return ejecutar(async () => {
+      const filas = await consultar(`SELECT u.id_usuario, u.nota_administrativa${base} WHERE u.id_usuario = CAST($idUsuario AS SIGNED) AND r.nombre = $rol FOR UPDATE`, { idUsuario, rol: ROL_CLIENTE }, transaction);
+      return filas[0] === undefined ? null : { id_usuario: String(filas[0].id_usuario), nota: aTexto(filas[0].nota_administrativa) };
+    }, 'consulta_fallida');
+  }
+
+  async function actualizarNota({ idUsuario, nota, fecha } = {}, transaction) {
+    exigirTransaccion(transaction);
+    exigirIdentificador(idUsuario);
+    if ((nota !== null && (typeof nota !== 'string' || nota === '' || nota.length > MAXIMO_NOTA_SQL)) || !(fecha instanceof Date) || Number.isNaN(fecha.getTime())) throw new ErrorClientesRepository('entrada_invalida');
+    return ejecutar(async () => {
+      const afectadas = await consultar('UPDATE usuarios SET nota_administrativa = $nota, updated_at = $fecha WHERE id_usuario = CAST($idUsuario AS SIGNED) AND id_rol = (SELECT id_rol FROM roles WHERE nombre = $rol)', { nota, fecha, idUsuario, rol: ROL_CLIENTE }, transaction, 'BULKUPDATE');
+      return Number(afectadas);
+    }, 'escritura_fallida');
+  }
+
+  return Object.freeze({ listarClientes, leerCliente, listarDirecciones, listarPedidos, leerClienteBloqueado, actualizarCliente, leerNota, leerNotaBloqueada, actualizarNota });
 }

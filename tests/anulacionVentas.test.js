@@ -152,16 +152,17 @@ test('anulación presencial: registrada a anulada, devuelve el stock de cada lí
   assert.deepEqual(lista.cuerpo.datos.map((d) => [d.id_venta, d.estado]), [[id, 'anulada']]);
 });
 
-test('la auditoría anular_venta no guarda el texto del motivo y el motivo no se persiste en ninguna otra parte', async (t) => {
+test('la auditoría anular_venta guarda el motivo en el detalle y el motivo no se persiste en ninguna otra parte', async (t) => {
   const m = await montar(t);
   const token = await m.sesionAdmin();
   const id = await vender(m, token);
   m.auditorias.length = 0;
-  await anular(m, token, id, { motivo: 'Cliente reclamó el pedido por nombre propio Juan Pérez' });
+  await anular(m, token, id, { motivo: '  Cliente reclamó el pedido por nombre propio Juan Pérez  ' });
   assert.equal(m.auditorias.length, 1);
   assert.deepEqual([m.auditorias[0].accion, m.auditorias[0].entidad, m.auditorias[0].id_registro, m.auditorias[0].id_usuario], ['anular_venta', 'ventas', id, '1']);
-  assert.deepEqual(m.auditorias[0].detalle, { resultado: 'exito', id_venta: id, numero_venta: 'VP-TEST-1', origen: 'presencial', stock_devuelto: true, con_motivo: true, productos: [{ id_producto: '10', cantidad: 2 }, { id_producto: '20', cantidad: 1 }] });
-  assert.equal(/Cliente reclamó|Juan|nombre propio/.test(JSON.stringify([m.auditorias, m.movimientos, m.ventas, m.detalles, m.pagos])), false);
+  assert.deepEqual(m.auditorias[0].detalle, { resultado: 'exito', id_venta: id, numero_venta: 'VP-TEST-1', origen: 'presencial', stock_devuelto: true, motivo: 'Cliente reclamó el pedido por nombre propio Juan Pérez', productos: [{ id_producto: '10', cantidad: 2 }, { id_producto: '20', cantidad: 1 }] });
+  assert.equal(Object.hasOwn(m.auditorias[0].detalle, 'con_motivo'), false);
+  assert.equal(/Cliente reclamó|Juan|nombre propio/.test(JSON.stringify([m.movimientos, m.ventas, m.detalles, m.pagos])), false);
 });
 
 test('idempotencia: repetir sobre una venta ya anulada responde 200 idempotente sin escribir ni devolver el stock otra vez; con Idempotency-Key una clave reutilizada con otro cuerpo da 409', async (t) => {
@@ -243,6 +244,9 @@ test('permisos y validaciones: 401, 403 con ventas.anular en el rol, 400 antes d
   assert.equal((await anular(con, admin, emoji, { motivo: '😀'.repeat(255) })).estado, 200);
   const trim = await vender(con, admin);
   assert.equal((await anular(con, admin, trim, { motivo: `  ${'b'.repeat(255)}  ` })).estado, 200);
+  const guardados = con.auditorias.filter((a) => a.accion === 'anular_venta').map((a) => Array.from(a.detalle.motivo).length);
+  assert.deepEqual(guardados, [255, 255, 255]);
+  assert.equal(con.auditorias.filter((a) => a.accion === 'anular_venta')[2].detalle.motivo, 'b'.repeat(255));
 });
 
 test('409: el stock devuelto que superaría el máximo, la venta que cambió de estado y una anulación que no procede se rechazan y revierten todo', async (t) => {

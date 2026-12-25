@@ -39,6 +39,8 @@ FROM (
   UNION ALL SELECT 'clientes.consultar', 'Consultar clientes'
   UNION ALL SELECT 'clientes.datos_contacto', 'Ver correo y teléfono de clientes'
   UNION ALL SELECT 'clientes.modificar', 'Modificar nombre y teléfono de clientes'
+  UNION ALL SELECT 'clientes.nota.consultar', 'Consultar la nota administrativa del cliente'
+  UNION ALL SELECT 'clientes.nota.modificar', 'Registrar la nota administrativa del cliente'
   UNION ALL SELECT 'configuracion.consultar', 'Consultar la configuración del negocio'
   UNION ALL SELECT 'configuracion.modificar', 'Modificar la configuración del negocio'
   UNION ALL SELECT 'cuentas.acceso.restablecer', 'Emitir códigos de restablecimiento de acceso'
@@ -89,7 +91,7 @@ INSERT INTO rol_permisos (id_rol, id_permiso)
 SELECT r.id_rol, p.id_permiso
 FROM roles r
 JOIN permisos p ON p.codigo IN (
-  'asistentes.consumo.consultar','categorias.crear','clientes.consultar','clientes.datos_contacto','clientes.modificar',
+  'asistentes.consumo.consultar','categorias.crear','clientes.consultar','clientes.datos_contacto','clientes.modificar','clientes.nota.consultar','clientes.nota.modificar',
   'configuracion.consultar','configuracion.modificar','cuentas.acceso.restablecer','cuentas.activar','cuentas.administrativas.crear',
   'cuentas.consultar','cuentas.datos_personales.consultar','cuentas.desactivar','cuentas.rol.asignar','dashboard.consultar',
   'edad.verificar','gastos.consultar','gastos.gestionar','inventario.ajustar','inventario.consultar','inventario.entrada',

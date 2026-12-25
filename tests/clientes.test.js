@@ -15,8 +15,8 @@ import { ENTORNO_REVOCACION, buscarCierresDoble, leerHashDoble } from './dobles/
 const CLAVE_ADMIN = 'clave-admin-ficticia';
 const CLAVE_USUARIO = 'clave-usuario-ficticia';
 const BASE = '/api/admin/clientes';
-const CODIGOS = [...PERMISOS_CARGA, PERMISOS_CLIENTES.consultar, PERMISOS_CLIENTES.datosContacto, PERMISOS_CLIENTES.modificar];
-const RUTAS = [['GET', BASE, undefined, PERMISOS_CLIENTES.consultar], ['GET', `${BASE}/2`, undefined, PERMISOS_CLIENTES.consultar], ['GET', `${BASE}/2/pedidos`, undefined, PERMISOS_CLIENTES.consultar], ['PATCH', `${BASE}/2`, { telefono: '0991111111' }, PERMISOS_CLIENTES.modificar]];
+const CODIGOS = [...PERMISOS_CARGA, PERMISOS_CLIENTES.consultar, PERMISOS_CLIENTES.datosContacto, PERMISOS_CLIENTES.modificar, PERMISOS_CLIENTES.notaConsultar, PERMISOS_CLIENTES.notaModificar];
+const RUTAS = [['GET', BASE, undefined, PERMISOS_CLIENTES.consultar], ['GET', `${BASE}/2`, undefined, PERMISOS_CLIENTES.consultar], ['GET', `${BASE}/2/pedidos`, undefined, PERMISOS_CLIENTES.consultar], ['PATCH', `${BASE}/2`, { telefono: '0991111111' }, PERMISOS_CLIENTES.modificar], ['PUT', `${BASE}/2/nota`, { nota: 'Nota ficticia' }, PERMISOS_CLIENTES.notaModificar]];
 
 let hashesPromesa;
 const hashes = () => (hashesPromesa ??= Promise.all([generarHash(CLAVE_ADMIN), generarHash(CLAVE_USUARIO)]).then(([admin, usuario]) => ({ admin, usuario })));
@@ -151,14 +151,14 @@ test('filtros: nombre parcial con comodines escapados, estado, correo solo con p
   assert.deepEqual(ids(await minimo.pedir('GET', `${BASE}?q=beto`, { token: tokenMinimo })), ['3']);
 });
 
-test('detalle sin permiso de contacto: perfil comercial, direcciones sin coordenadas, resumen de pedidos recientes y sin sensibles', async (t) => {
-  const { pedir, sesionAdmin, auditorias, hashes: h } = await montar(t, { quitar: [PERMISOS_CLIENTES.datosContacto] });
+test('detalle sin permiso de contacto ni de nota: perfil comercial, direcciones sin coordenadas, compras entregadas y sin sensibles', async (t) => {
+  const { pedir, sesionAdmin, auditorias, hashes: h } = await montar(t, { quitar: [PERMISOS_CLIENTES.datosContacto, PERMISOS_CLIENTES.notaConsultar] });
   const r = await pedir('GET', `${BASE}/2`, { token: await sesionAdmin() });
   assert.equal(r.estado, 200);
   assert.deepEqual(Object.keys(r.cuerpo).sort(), ['actualizado_en', 'direcciones', 'estado', 'fecha_registro', 'id_usuario', 'monto_total_pedidos', 'nombre_completo', 'numero_pedidos', 'pedidos_recientes']);
-  assert.deepEqual([r.cuerpo.nombre_completo, r.cuerpo.numero_pedidos, r.cuerpo.monto_total_pedidos], ['Ana Lopez', 7, '25.75']);
+  assert.deepEqual([r.cuerpo.nombre_completo, r.cuerpo.numero_pedidos, r.cuerpo.monto_total_pedidos], ['Ana Lopez', 4, '18.50']);
   assert.deepEqual(r.cuerpo.direcciones, [{ id_direccion: '10', direccion: 'Calle Secreta A', referencia: 'Casa azul', principal: true, tiene_ubicacion: true }, { id_direccion: '11', direccion: 'Calle B', referencia: null, principal: false, tiene_ubicacion: false }]);
-  assert.deepEqual(r.cuerpo.pedidos_recientes.map((p) => [p.codigo, p.estado, p.total]), [['PED-7', 'entregado', '4.00'], ['PED-6', 'entregado', '3.00'], ['PED-5', 'confirmado', '2.00'], ['PED-4', 'entregado', '1.00'], ['PED-3', 'cancelado', '100.00']]);
+  assert.deepEqual(r.cuerpo.pedidos_recientes.map((p) => [p.codigo, p.estado, p.total]), [['PED-7', 'entregado', '4.00'], ['PED-6', 'entregado', '3.00'], ['PED-4', 'entregado', '1.00'], ['PED-1', 'entregado', '10.50']]);
   assert.deepEqual(Object.keys(r.cuerpo.pedidos_recientes[0]).sort(), ['codigo', 'estado', 'fecha_pedido', 'id_pedido', 'modalidad_entrega', 'total']);
   for (const prohibido of ['-0.934', '-80.212', 'ana@example.test', '0990000002']) assert.equal(JSON.stringify(r.cuerpo).includes(prohibido), false, prohibido);
   sinSensibles([JSON.stringify(r.cuerpo)], h);
@@ -185,15 +185,15 @@ test('un Administrador, un id inexistente o ajeno a Usuarios responde 404 igual 
   assert.equal(JSON.stringify((await pedir('GET', BASE, { token })).cuerpo).includes('Admin'), false);
 });
 
-test('historial de pedidos del cliente: paginado de más reciente a más antiguo, con filtro por estado, solo del cliente y con estado y total', async (t) => {
+test('historial de compras del cliente: solo pedidos entregados, paginado de más reciente a más antiguo, solo del cliente y con estado y total', async (t) => {
   const { pedir, sesionAdmin, auditorias } = await montar(t, { quitar: [PERMISOS_CLIENTES.datosContacto] });
   const token = await sesionAdmin();
   const p1 = await pedir('GET', `${BASE}/2/pedidos?limite=3`, { token });
-  assert.deepEqual([p1.estado, p1.cuerpo.id_usuario, p1.cuerpo.total, p1.cuerpo.pagina, p1.cuerpo.limite, p1.cuerpo.pedidos.map((p) => p.codigo)], [200, '2', 7, 1, 3, ['PED-7', 'PED-6', 'PED-5']]);
-  assert.deepEqual((await pedir('GET', `${BASE}/2/pedidos?limite=3&pagina=3`, { token })).cuerpo.pedidos.map((p) => p.codigo), ['PED-1']);
+  assert.deepEqual([p1.estado, p1.cuerpo.id_usuario, p1.cuerpo.total, p1.cuerpo.pagina, p1.cuerpo.limite, p1.cuerpo.pedidos.map((p) => p.codigo)], [200, '2', 4, 1, 3, ['PED-7', 'PED-6', 'PED-4']]);
+  assert.deepEqual((await pedir('GET', `${BASE}/2/pedidos?limite=3&pagina=2`, { token })).cuerpo.pedidos.map((p) => p.codigo), ['PED-1']);
   assert.deepEqual((await pedir('GET', `${BASE}/2/pedidos?estado=entregado`, { token })).cuerpo.pedidos.map((p) => [p.codigo, p.total]), [['PED-7', '4.00'], ['PED-6', '3.00'], ['PED-4', '1.00'], ['PED-1', '10.50']]);
   assert.deepEqual((await pedir('GET', `${BASE}/3/pedidos`, { token })).cuerpo.pedidos.map((p) => p.codigo), ['PED-8']);
-  for (const consulta of ['estado=otro', 'pagina=0', 'limite=101', 'q=x', 'rol=Usuario']) assert.deepEqual(resumen(await pedir('GET', `${BASE}/2/pedidos?${consulta}`, { token })), error(400, 'entrada_invalida'), consulta);
+  for (const consulta of ['estado=otro', 'estado=pendiente', 'estado=cancelado', 'pagina=0', 'limite=101', 'q=x', 'rol=Usuario']) assert.deepEqual(resumen(await pedir('GET', `${BASE}/2/pedidos?${consulta}`, { token })), error(400, 'entrada_invalida'), consulta);
   assert.equal(auditorias.length, 0);
 });
 

@@ -153,7 +153,7 @@ test('real: acepta modelos, no añade columnas y asocia Usuario con Rol', () => 
   // Confirma que Roles conserva exactamente sus cinco columnas.
   assert.deepEqual(Object.keys(rolModel.rawAttributes), ['id_rol', 'nombre', 'descripcion', 'created_at', 'updated_at']);
   // Confirma que Usuarios conserva exactamente sus diez columnas.
-  assert.deepEqual(Object.keys(usuarioModel.rawAttributes), ['id_usuario', 'id_rol', 'nombre_completo', 'correo', 'telefono', 'password_hash', 'fecha_nacimiento', 'estado', 'created_at', 'updated_at']);
+  assert.deepEqual(Object.keys(usuarioModel.rawAttributes), ['id_usuario', 'id_rol', 'nombre_completo', 'correo', 'telefono', 'password_hash', 'fecha_nacimiento', 'estado', 'nota_administrativa', 'created_at', 'updated_at']);
   // Comprueba que la asociación sea de pertenencia: cada usuario tiene un rol.
   assert.equal(usuarioModel.associations.rol.associationType, 'BelongsTo');
   // Comprueba que la asociación use la clave foránea prevista.

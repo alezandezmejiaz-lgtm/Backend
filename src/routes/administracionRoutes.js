@@ -56,6 +56,7 @@ export function registrarRutasAdministracion({ app, express, controlador }) {
     app.get('/api/admin/clientes', controlador.autenticarAdmin, controlador.listarClientes);
     app.get('/api/admin/clientes/:id', controlador.autenticarAdmin, controlador.detalleCliente);
     app.get('/api/admin/clientes/:id/pedidos', controlador.autenticarAdmin, controlador.pedidosCliente);
+    app.put('/api/admin/clientes/:id/nota', controlador.autenticarAdmin, express.json({ limit: '8kb' }), controlador.notaCliente);
     app.patch('/api/admin/clientes/:id', controlador.autenticarAdmin, corto, controlador.actualizarCliente);
   }
   if (typeof controlador.leerConfiguracion === 'function') {

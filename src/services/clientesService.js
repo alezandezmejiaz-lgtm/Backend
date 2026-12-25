@@ -5,8 +5,13 @@ import { esIdentificadorValido } from '../utils/identificador.js';
 export const PERMISOS_CLIENTES = Object.freeze({
   consultar: 'clientes.consultar',
   datosContacto: 'clientes.datos_contacto',
-  modificar: 'clientes.modificar'
+  modificar: 'clientes.modificar',
+  notaConsultar: 'clientes.nota.consultar',
+  notaModificar: 'clientes.nota.modificar'
 });
+export const MAXIMO_NOTA = 1000;
+const ESTADO_COMPRA = 'entregado';
+const CONTROL_NOTA = /[\p{Cc}]/u;
 
 const ESTADOS_CUENTA = Object.freeze(['activo', 'inactivo', 'bloqueado']);
 const ESTADOS_PEDIDO = Object.freeze(['pendiente', 'confirmado', 'en_preparacion', 'preparado', 'entregado', 'cancelado']);
@@ -19,7 +24,7 @@ const ESPERA_REINTENTO_MS = 25;
 const FORMATO_PAGINA = /^[1-9][0-9]{0,8}$/;
 const FORMATO_LIMITE = /^[0-9]{1,3}$/;
 const CONTROL = /\p{Cc}/u;
-const OPERACIONES_REPOSITORIO = ['listarClientes', 'leerCliente', 'listarDirecciones', 'listarPedidos', 'leerClienteBloqueado', 'actualizarCliente'];
+const OPERACIONES_REPOSITORIO = ['listarClientes', 'leerCliente', 'listarDirecciones', 'listarPedidos', 'leerClienteBloqueado', 'actualizarCliente', 'leerNota', 'leerNotaBloqueada', 'actualizarNota'];
 
 const invalida = () => new ErrorAdministracion(400, 'entrada_invalida');
 const noDisponible = () => new ErrorAdministracion(503, 'no_disponible');
@@ -43,6 +48,20 @@ function leerCuerpo(entrada) {
     const claves = Reflect.ownKeys(entrada);
     if (claves.length === 0 || !claves.every((clave) => CAMPOS_EDITABLES.includes(clave))) return null;
     return Object.fromEntries(claves.map((clave) => [clave, entrada[clave]]));
+  } catch {
+    return null;
+  }
+}
+
+function leerNota(entrada) {
+  try {
+    if (entrada === null || typeof entrada !== 'object' || Array.isArray(entrada)) return null;
+    const claves = Reflect.ownKeys(entrada);
+    if (claves.length !== 1 || claves[0] !== 'nota') return null;
+    const { nota } = entrada;
+    if (typeof nota !== 'string' || nota.length > MAXIMO_NOTA * 2 || !nota.isWellFormed() || CONTROL_NOTA.test(nota.replace(/[\n\r]/g, ' '))) return null;
+    const limpia = nota.trim();
+    return Array.from(limpia).length > MAXIMO_NOTA ? null : limpia;
   } catch {
     return null;
   }
@@ -100,22 +119,50 @@ export function crearClientesService({ repositorio, autorizarPermisos, enTransac
     const cliente = await leer(() => repositorio.leerCliente(idUsuario, { contacto }));
     if (cliente === null) throw noEncontrado();
     const direcciones = await leer(() => repositorio.listarDirecciones(idUsuario, { coordenadas: contacto }));
-    const recientes = await leer(() => repositorio.listarPedidos({ idUsuario, pagina: 1, limite: PEDIDOS_RECIENTES }));
+    const recientes = await leer(() => repositorio.listarPedidos({ idUsuario, estado: ESTADO_COMPRA, pagina: 1, limite: PEDIDOS_RECIENTES }));
+    let nota = {};
+    if (asignados.includes(PERMISOS_CLIENTES.notaConsultar)) {
+      try {
+        const leida = await repositorio.leerNota(idUsuario);
+        nota = leida === null ? {} : { nota_administrativa: leida.nota };
+      } catch {
+        nota = { nota_administrativa_disponible: false };
+      }
+    }
     if (contacto) {
       await transaccionar(async (t) => {
         await auditoria(actor, 'consultar_datos_contacto', idUsuario, { resultado: 'exito', alcance: 'detalle' }, ahora(), t);
       });
     }
-    return { ...cliente, direcciones, pedidos_recientes: recientes.filas };
+    return { ...cliente, ...nota, direcciones, pedidos_recientes: recientes.filas };
+  }
+
+  async function establecerNota(actor, idUsuario, entrada) {
+    identificadorOInvalido(idUsuario);
+    const texto = leerNota(entrada);
+    if (texto === null) throw invalida();
+    await autorizarPermisos(actor, [PERMISOS_CLIENTES.notaModificar]);
+    const nueva = texto === '' ? null : texto;
+    const longitud = Array.from(texto).length;
+    return transaccionar(async (t) => {
+      const actual = await repositorio.leerNotaBloqueada(idUsuario, t);
+      if (actual === null) throw noEncontrado();
+      const cambio = actual.nota !== nueva;
+      const fecha = ahora();
+      if (cambio && (await repositorio.actualizarNota({ idUsuario, nota: nueva, fecha }, t)) !== 1) throw new ErrorAdministracion(409, 'conflicto');
+      await auditoria(actor, 'nota_cliente', idUsuario, { resultado: 'exito', longitud, cambio }, fecha, t);
+      return { id_usuario: idUsuario, cambio, longitud };
+    });
   }
 
   async function listarPedidos(actor, idUsuario, consulta) {
     identificadorOInvalido(idUsuario);
     const filtros = leerConsulta(consulta, ['estado', 'pagina', 'limite']);
+    if (filtros.estado !== undefined && filtros.estado !== ESTADO_COMPRA) throw invalida();
     await autorizarPermisos(actor, [PERMISOS_CLIENTES.consultar]);
     const cliente = await leer(() => repositorio.leerCliente(idUsuario));
     if (cliente === null) throw noEncontrado();
-    const { filas, total } = await leer(() => repositorio.listarPedidos({ idUsuario, estado: filtros.estado, pagina: filtros.pagina, limite: filtros.limite }));
+    const { filas, total } = await leer(() => repositorio.listarPedidos({ idUsuario, estado: ESTADO_COMPRA, pagina: filtros.pagina, limite: filtros.limite }));
     return { id_usuario: idUsuario, pedidos: filas, pagina: filtros.pagina, limite: filtros.limite, total };
   }
 
@@ -138,5 +185,5 @@ export function crearClientesService({ repositorio, autorizarPermisos, enTransac
     });
   }
 
-  return Object.freeze({ listar, detalle, listarPedidos, actualizar });
+  return Object.freeze({ listar, detalle, listarPedidos, actualizar, establecerNota });
 }

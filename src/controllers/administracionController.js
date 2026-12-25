@@ -132,6 +132,7 @@ export function crearAdministracionController({ sesion, administracion, resolver
       listarClientes: manejar(async (req, res) => res.status(200).json(await clientes.listar(res.locals.usuario, req.query))),
       detalleCliente: manejar(async (req, res) => res.status(200).json(await clientes.detalle(res.locals.usuario, req.params.id))),
       pedidosCliente: manejar(async (req, res) => res.status(200).json(await clientes.listarPedidos(res.locals.usuario, req.params.id, req.query))),
+      notaCliente: manejar(async (req, res) => res.status(200).json(await clientes.establecerNota(res.locals.usuario, req.params.id, req.body))),
       actualizarCliente: manejar(async (req, res) => res.status(200).json(await clientes.actualizar(res.locals.usuario, req.params.id, req.body)))
     }),
     ...(cuentasAdmin === undefined && inventario === undefined && configuracion === undefined && clientes === undefined && reportes === undefined ? {} : {

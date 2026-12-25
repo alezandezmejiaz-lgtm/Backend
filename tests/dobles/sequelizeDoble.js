@@ -13,6 +13,7 @@ export function crearTiposDoble() {
     DATE: { tipo: 'DATE' },
     // Fecha sin hora.
     DATEONLY: { tipo: 'DATEONLY' },
+    TEXT: { tipo: 'TEXT' },
     // Texto de longitud máxima indicada.
     STRING: (longitud) => ({ tipo: 'STRING', longitud }),
     // Enumeración con los valores recibidos en orden.

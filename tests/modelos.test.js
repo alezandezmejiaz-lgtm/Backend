@@ -102,6 +102,7 @@ test('Modelos: Usuario declara exactamente las columnas de la tabla usuarios', (
     fecha_nacimiento: { type: T.DATEONLY, allowNull: true },
     // ENUM en el orden del SQL con su valor por defecto.
     estado: { type: T.ENUM('activo', 'inactivo', 'bloqueado'), allowNull: false, defaultValue: 'activo' },
+    nota_administrativa: { type: T.TEXT, allowNull: true },
     // Creación opcional.
     created_at: { type: T.DATE, allowNull: true },
     // Actualización opcional.
@@ -139,11 +140,11 @@ test('Modelos: las marcas de tiempo no son automáticas ni tienen valores por de
 });
 
 // Verifica la protección por defecto del hash.
-test('Modelos: el alcance por defecto de Usuario excluye únicamente password_hash', () => {
+test('Modelos: el alcance por defecto de Usuario excluye únicamente password_hash y nota_administrativa', () => {
   // Obtiene la definición de usuarios.
   const { usuario } = montar();
   // Compara todas sus opciones.
-  assert.deepStrictEqual(usuario.opciones, { tableName: 'usuarios', freezeTableName: true, timestamps: false, defaultScope: { attributes: { exclude: ['password_hash'] } } });
+  assert.deepStrictEqual(usuario.opciones, { tableName: 'usuarios', freezeTableName: true, timestamps: false, defaultScope: { attributes: { exclude: ['password_hash', 'nota_administrativa'] } } });
 });
 
 // Verifica la asociación.

@@ -22,6 +22,7 @@ export function definirUsuarioModel(sequelize, DataTypes) {
     // Estado de la cuenta con los tres valores del ENUM y el mismo valor por defecto del SQL.
     estado: { type: DataTypes.ENUM('activo', 'inactivo', 'bloqueado'), allowNull: false, defaultValue: 'activo' },
     // Columna DATETIME de creación; admite NULL y el modelo no le asigna ningún valor automático.
+    nota_administrativa: { type: DataTypes.TEXT, allowNull: true },
     created_at: { type: DataTypes.DATE, allowNull: true },
     // Columna DATETIME de actualización; admite NULL y el modelo no le asigna ningún valor automático.
     updated_at: { type: DataTypes.DATE, allowNull: true }
@@ -33,6 +34,6 @@ export function definirUsuarioModel(sequelize, DataTypes) {
     // Desactiva las marcas automáticas, que añadirían comportamiento no definido por el SQL.
     timestamps: false,
     // Omite el hash en las lecturas que no pidan columnas; es una precaución y no un control de acceso.
-    defaultScope: { attributes: { exclude: ['password_hash'] } }
+    defaultScope: { attributes: { exclude: ['password_hash', 'nota_administrativa'] } }
   });
 }

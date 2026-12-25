@@ -277,7 +277,7 @@ export function crearVentasService({ repositorio, inventario, leerTarifaIva, aut
       for (const [idProducto, cantidad] of productos) {
         await inventario.crearMovimiento({ id_producto: idProducto, id_usuario: actor.id_usuario, tipo: 'reversion', cantidad_cambio: cantidad, motivo: 'anulacion', referencia_tipo: 'venta', referencia_id: idVenta, fecha }, t);
       }
-      const detalle = { resultado: 'exito', id_venta: idVenta, numero_venta: venta.numero_venta, origen: presencial ? 'presencial' : 'pedido', stock_devuelto: presencial, con_motivo: true, productos: productos.map(([id_producto, cantidad]) => ({ id_producto, cantidad })) };
+      const detalle = { resultado: 'exito', id_venta: idVenta, numero_venta: venta.numero_venta, origen: presencial ? 'presencial' : 'pedido', stock_devuelto: presencial, motivo, productos: productos.map(([id_producto, cantidad]) => ({ id_producto, cantidad })) };
       if (claveHuella !== undefined) Object.assign(detalle, { clave_huella: claveHuella, cuerpo_huella: cuerpoHuella });
       await crearAuditoria({ id_usuario: actor.id_usuario, accion: ACCION_ANULACION, entidad: 'ventas', id_registro: idVenta, fecha, detalle, created_at: fecha, updated_at: fecha }, t);
       return respuesta(false, presencial);

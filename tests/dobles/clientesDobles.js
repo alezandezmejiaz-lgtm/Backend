@@ -4,15 +4,15 @@ import { centimosATexto, textoACentimos } from '../../src/utils/centimos.js';
 
 export function crearAlmacenClientes({ cuentas, permisos, rolPermisos, auditorias, direcciones, pedidos, fallos = {} }) {
   const base = crearAlmacenCuentasAdmin({ cuentas, permisos, rolPermisos, auditorias, fallos });
-  const contadores = { lecturas: 0, bloqueos: 0, escrituras: 0 };
+  const contadores = { lecturas: 0, bloqueos: 0, escrituras: 0, lecturasNota: 0 };
 
   const clientes = () => cuentas.filter((c) => c.rol === 'Usuario');
   const revisarLectura = () => {
     contadores.lecturas += 1;
     if (fallos.lecturaClientes) throw new ErrorClientesRepository('consulta_fallida');
   };
-  const numeroPedidos = (id) => pedidos.filter((p) => p.id_usuario === id).length;
-  const monto = (id) => centimosATexto(pedidos.filter((p) => p.id_usuario === id && p.estado !== 'cancelado').reduce((suma, p) => suma + textoACentimos(p.total), 0n));
+  const numeroPedidos = (id) => pedidos.filter((p) => p.id_usuario === id && p.estado === 'entregado').length;
+  const monto = (id) => centimosATexto(pedidos.filter((p) => p.id_usuario === id && p.estado === 'entregado').reduce((suma, p) => suma + textoACentimos(p.total), 0n));
   const contacto = (c) => ({ correo: c.correo, telefono: c.telefono ?? null });
 
   const repositorio = {
@@ -24,7 +24,7 @@ export function crearAlmacenClientes({ cuentas, permisos, rolPermisos, auditoria
         .sort((a, b) => Number(a.id_usuario) - Number(b.id_usuario));
       return {
         total: filtradas.length,
-        filas: filtradas.slice((pagina - 1) * limite, pagina * limite).map((c) => ({ id_usuario: c.id_usuario, nombre_completo: c.nombre_completo, estado: c.estado, fecha_registro: c.created_at.toISOString(), numero_pedidos: numeroPedidos(c.id_usuario), ...(conContacto ? contacto(c) : {}) }))
+        filas: filtradas.slice((pagina - 1) * limite, pagina * limite).map((c) => ({ id_usuario: c.id_usuario, nombre_completo: c.nombre_completo, estado: c.estado, fecha_registro: c.created_at.toISOString(), numero_pedidos: pedidos.filter((p) => p.id_usuario === c.id_usuario).length, ...(conContacto ? contacto(c) : {}) }))
       };
     },
     async leerCliente(id, { contacto: conContacto = false } = {}) {
@@ -50,6 +50,33 @@ export function crearAlmacenClientes({ cuentas, permisos, rolPermisos, auditoria
       if (fallos.lecturaClientes) throw new ErrorClientesRepository('consulta_fallida');
       const c = clientes().find((x) => x.id_usuario === id);
       return c === undefined ? null : { id_usuario: c.id_usuario, nombre_completo: c.nombre_completo, telefono: c.telefono ?? null, estado: c.estado };
+    },
+    async leerNota(id) {
+      contadores.lecturasNota += 1;
+      if (fallos.sinColumnaNota) throw new ErrorClientesRepository('consulta_fallida');
+      const c = clientes().find((x) => x.id_usuario === id);
+      return c === undefined ? null : { nota: c.nota_administrativa ?? null };
+    },
+    async leerNotaBloqueada(id) {
+      contadores.bloqueos += 1;
+      if (fallos.interbloqueos > 0) {
+        fallos.interbloqueos -= 1;
+        throw new ErrorClientesRepository('interbloqueo');
+      }
+      if (fallos.sinColumnaNota) throw new ErrorClientesRepository('consulta_fallida');
+      const c = clientes().find((x) => x.id_usuario === id);
+      return c === undefined ? null : { id_usuario: c.id_usuario, nota: c.nota_administrativa ?? null };
+    },
+    async actualizarNota({ idUsuario, nota, fecha }, t) {
+      if (fallos.escritura) throw new ErrorClientesRepository('escritura_fallida');
+      if (fallos.sinFilasAfectadas) return 0;
+      const c = clientes().find((x) => x.id_usuario === idUsuario);
+      if (c === undefined) return 0;
+      const previo = { ...c };
+      Object.assign(c, { nota_administrativa: nota, updated_at: fecha });
+      contadores.escrituras += 1;
+      t.deshacer.push(() => Object.assign(c, previo));
+      return 1;
     },
     async actualizarCliente({ idUsuario, valores, fecha }, t) {
       if (fallos.escritura) throw new ErrorClientesRepository('escritura_fallida');

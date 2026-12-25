@@ -210,6 +210,20 @@ test('esquema de 24 tablas: 24 CREATE TABLE, 8 ENUM sin cambios, columnas nuevas
   for (const columna of ['costo_adquisicion DECIMAL(12,2) NULL', 'procedencia VARCHAR(100) NULL']) assert.equal(tabla('productos').includes(columna), true, columna);
   for (const nombre of ['pedido_detalles', 'venta_detalles']) for (const columna of ['costo_unitario DECIMAL(12,2) NULL', 'iva_tarifa DECIMAL(5,2) NULL', 'iva_monto DECIMAL(12,2) NULL']) assert.equal(tabla(nombre).includes(columna), true, `${nombre}.${columna}`);
   const propuesta = normalizar(await leer('../docs/propuestas/esquema-24-tablas-propuesto.sql'));
-  assert.equal(bruto.endsWith(propuesta), true);
+  assert.equal(bruto.replace('nota_administrativa TEXT NULL,\n', '').endsWith(propuesta), true);
+  assert.equal(tabla('usuarios').includes('nota_administrativa TEXT NULL'), true);
   assert.equal(bruto.split('\n').slice(0, 2).every((linea) => linea.startsWith('--')), true);
+});
+
+test('usuario: el modelo declara nota_administrativa como TEXT que admite NULL y el alcance por defecto no la selecciona junto con password_hash', async () => {
+  const sequelize = instanciaSinConexion();
+  try {
+    const cuentas = definirModelosCuenta({ sequelize, DataTypes });
+    const columna = cuentas.usuarioModel.rawAttributes.nota_administrativa;
+    assert.deepEqual([columna.type.constructor.name, columna.allowNull], ['TEXT', true]);
+    assert.deepEqual(cuentas.usuarioModel.options.defaultScope.attributes.exclude, ['password_hash', 'nota_administrativa']);
+    assert.deepEqual(Object.keys(cuentas.usuarioModel.associations), ['rol']);
+  } finally {
+    await sinPersistencia(sequelize);
+  }
 });

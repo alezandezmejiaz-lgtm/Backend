@@ -23,6 +23,7 @@ telefono VARCHAR(20),
 password_hash VARCHAR(255) NOT NULL, fecha_nacimiento DATE,
 estado ENUM( 'activo', 'inactivo', 'bloqueado'
 ) NOT NULL DEFAULT 'activo',
+nota_administrativa TEXT NULL,
 created_at DATETIME, updated_at DATETIME,
 CONSTRAINT fk_usuarios_roles FOREIGN KEY (id_rol) REFERENCES roles(id_rol)
 ) ENGINE=InnoDB;
