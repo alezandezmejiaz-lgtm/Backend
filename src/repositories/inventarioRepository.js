@@ -1,4 +1,5 @@
 import { esIdentificadorValido } from '../utils/identificador.js';
+import { centimosATexto, textoACentimos } from '../utils/centimos.js';
 
 const ERRNO_INTERBLOQUEO = 1213;
 const ERRNO_ESPERA = 1205;
@@ -183,5 +184,59 @@ export function crearInventarioRepository({ sequelize, inventarioModel, movimien
     }, 'consulta_fallida');
   }
 
-  return Object.freeze({ listarExistencias, leerInventario, listarMovimientos, bloquearInventario, actualizarStock, actualizarMinimo, crearMovimiento, buscarPorClave, leerNetoPorPedido });
+  async function leerCostoProducto(idProducto, transaction) {
+    exigirTransaccion(transaction);
+    exigirIdentificador(idProducto);
+    return ejecutar(async () => {
+      const filas = await consultar('SELECT p.costo_adquisicion FROM productos p WHERE p.id_producto = CAST($idProducto AS SIGNED) FOR SHARE', { idProducto }, transaction);
+      const bruto = filas[0]?.costo_adquisicion;
+      if (bruto === null || bruto === undefined) return null;
+      const centimos = textoACentimos(String(bruto));
+      if (centimos === null) throw new TypeError('Costo inconsistente.');
+      return centimosATexto(centimos);
+    }, 'consulta_fallida');
+  }
+
+  async function crearPerdidaValorada({ idMovimiento, idProducto, idUsuario, causa, cantidad, costoUnitario, valorPerdida, observacion = null, fecha } = {}, transaction) {
+    exigirTransaccion(transaction);
+    exigirIdentificador(idMovimiento);
+    exigirIdentificador(idProducto);
+    exigirIdentificador(idUsuario);
+    if (!['danado', 'roto', 'caducado'].includes(causa) || !Number.isSafeInteger(cantidad) || cantidad < 1 || textoACentimos(costoUnitario) === null || textoACentimos(valorPerdida) === null || (observacion !== null && typeof observacion !== 'string') || !(fecha instanceof Date) || Number.isNaN(fecha.getTime())) throw new ErrorInventarioRepository('entrada_invalida');
+    return ejecutar(async () => {
+      const resultado = await consultar('INSERT INTO perdidas_inventario (id_movimiento, id_producto, id_usuario, causa, cantidad, costo_unitario, valor_perdida, observacion, fecha, created_at, updated_at) VALUES (CAST($idMovimiento AS SIGNED), CAST($idProducto AS SIGNED), CAST($idUsuario AS SIGNED), $causa, $cantidad, $costoUnitario, $valorPerdida, $observacion, $fecha, $fecha, $fecha)', { idMovimiento, idProducto, idUsuario, causa, cantidad, costoUnitario, valorPerdida, observacion, fecha }, transaction, 'INSERT');
+      const id = String(Array.isArray(resultado) ? resultado[0] : resultado);
+      if (!esIdentificadorValido(id)) throw new ErrorInventarioRepository('identificador_no_disponible');
+      return { id_perdida: id };
+    }, 'escritura_fallida');
+  }
+
+  async function listarPerdidas({ inicio, fin, idProducto, pagina, limite } = {}) {
+    if (!(inicio instanceof Date) || !(fin instanceof Date) || Number.isNaN(inicio.getTime()) || Number.isNaN(fin.getTime()) || !paginaValida(pagina, limite) || (idProducto !== undefined && !esIdentificadorValido(idProducto))) throw new ErrorInventarioRepository('entrada_invalida');
+    return ejecutar(async () => {
+      const bind = { inicio, fin };
+      let donde = ' WHERE pi.fecha >= $inicio AND pi.fecha < $fin';
+      if (idProducto !== undefined) {
+        donde += ' AND pi.id_producto = CAST($idProducto AS SIGNED)';
+        bind.idProducto = idProducto;
+      }
+      const desde = ' FROM perdidas_inventario pi JOIN productos p ON p.id_producto = pi.id_producto';
+      const filas = await consultar(`SELECT pi.id_perdida, pi.fecha, p.nombre, pi.causa, pi.cantidad, pi.costo_unitario, pi.valor_perdida${desde}${donde} ORDER BY pi.fecha DESC, pi.id_perdida DESC LIMIT ${limite} OFFSET ${(pagina - 1) * limite}`, bind);
+      const resumen = await consultar(`SELECT COUNT(*) AS total, COALESCE(SUM(pi.valor_perdida), 0) AS valor_total${desde}${donde}`, bind);
+      const valor = textoACentimos(String(resumen[0]?.valor_total ?? '0'));
+      if (valor === null) throw new TypeError('Total inconsistente.');
+      return {
+        total: Number(resumen[0]?.total ?? 0),
+        valorTotal: centimosATexto(valor),
+        filas: filas.map((fila) => {
+          const costo = textoACentimos(String(fila.costo_unitario));
+          const perdida = textoACentimos(String(fila.valor_perdida));
+          if (costo === null || perdida === null) throw new TypeError('Importe inconsistente.');
+          return { id_perdida: String(fila.id_perdida), fecha: aIso(fila.fecha), producto: String(fila.nombre), causa: fila.causa, cantidad: entero(fila.cantidad), costo_unitario: centimosATexto(costo), valor_perdida: centimosATexto(perdida) };
+        })
+      };
+    }, 'consulta_fallida');
+  }
+
+  return Object.freeze({ listarExistencias, leerInventario, listarMovimientos, bloquearInventario, actualizarStock, actualizarMinimo, crearMovimiento, buscarPorClave, leerNetoPorPedido, leerCostoProducto, crearPerdidaValorada, listarPerdidas });
 }

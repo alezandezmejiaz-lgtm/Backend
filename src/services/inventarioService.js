@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { ErrorAdministracion } from './administracionService.js';
 import { esIdentificadorValido } from '../utils/identificador.js';
+import { MAXIMO_CENTIMOS, centimosATexto, textoACentimos } from '../utils/centimos.js';
+import { leerMes, mesActualEcuador } from '../utils/mesCalendario.js';
 
 export const PERMISOS_INVENTARIO = Object.freeze({
   consultar: 'inventario.consultar',
@@ -64,6 +66,18 @@ function leerConsulta(consulta, permitidas) {
   if (limite !== undefined && (!FORMATO_LIMITE.test(limite) || Number(limite) < 1 || Number(limite) > 100)) throw invalida();
   if (q !== undefined && (!q.isWellFormed() || CONTROL.test(q) || Array.from(q).length < 1 || Array.from(q).length > 100)) throw invalida();
   return { estado, tipo, q, pagina: pagina === undefined ? 1 : Number(pagina), limite: limite === undefined ? 20 : Number(limite) };
+}
+
+function leerConsultaPerdidas(consulta) {
+  if (consulta === null || typeof consulta !== 'object') throw invalida();
+  const claves = Object.keys(consulta);
+  if (!claves.every((clave) => ['mes', 'producto', 'pagina', 'limite'].includes(clave) && typeof consulta[clave] === 'string')) throw invalida();
+  const { mes, producto, pagina, limite } = consulta;
+  if (mes !== undefined && leerMes(mes) === null) throw invalida();
+  if (producto !== undefined && !esIdentificadorValido(producto)) throw invalida();
+  if (pagina !== undefined && !FORMATO_PAGINA.test(pagina)) throw invalida();
+  if (limite !== undefined && (!FORMATO_LIMITE.test(limite) || Number(limite) < 1 || Number(limite) > 50)) throw invalida();
+  return { mes, producto, pagina: pagina === undefined ? 1 : Number(pagina), limite: limite === undefined ? 20 : Number(limite) };
 }
 
 function leerMovimiento(entrada, tipo) {
@@ -176,7 +190,18 @@ export function crearInventarioService({ repositorio, autorizarPermisos, enTrans
         if (previo !== null) {
           if (previo.cuerpo_huella !== cuerpoHuella) throw new ErrorAdministracion(409, 'clave_idempotencia_reutilizada');
           if (![previo.cantidad_cambio, previo.stock_anterior, previo.stock_nuevo].every(Number.isSafeInteger) || !esIdentificadorValido(previo.id_movimiento)) throw new TypeError('Auditoría inconsistente.');
-          return { id_movimiento: previo.id_movimiento, id_producto: idProducto, tipo: 'salida', causa, cantidad, cantidad_cambio: previo.cantidad_cambio, stock_anterior: previo.stock_anterior, stock_actual: previo.stock_nuevo, stock_minimo: inventario.stock_minimo, estado: estadoDe(previo.stock_nuevo, inventario.stock_minimo), repetida: true };
+          return { id_movimiento: previo.id_movimiento, id_producto: idProducto, tipo: 'salida', causa, cantidad, cantidad_cambio: previo.cantidad_cambio, stock_anterior: previo.stock_anterior, stock_actual: previo.stock_nuevo, stock_minimo: inventario.stock_minimo, estado: estadoDe(previo.stock_nuevo, inventario.stock_minimo), repetida: true, valorada: previo.valorada === true, ...(previo.valorada === true ? { costo_unitario: previo.costo_unitario, valor_perdida: previo.valor_perdida } : {}) };
+        }
+      }
+      let valoracion = null;
+      if (typeof repositorio.leerCostoProducto === 'function' && typeof repositorio.crearPerdidaValorada === 'function') {
+        const costo = await repositorio.leerCostoProducto(idProducto, t);
+        if (costo !== null && costo !== undefined) {
+          const centimos = textoACentimos(costo);
+          if (centimos === null) throw new TypeError('Costo inconsistente.');
+          const valor = BigInt(cantidad) * centimos;
+          if (valor > MAXIMO_CENTIMOS) throw new ErrorAdministracion(409, 'valor_perdida_excedido');
+          valoracion = { costo_unitario: centimosATexto(centimos), valor_perdida: centimosATexto(valor) };
         }
       }
       const cambio = -cantidad;
@@ -185,12 +210,24 @@ export function crearInventarioService({ repositorio, autorizarPermisos, enTrans
       const fecha = ahora();
       if ((await repositorio.actualizarStock({ idProducto, cambio, fecha }, t)) !== 1) throw new ErrorAdministracion(409, 'stock_insuficiente');
       const { id_movimiento } = await repositorio.crearMovimiento({ id_producto: idProducto, id_usuario: actor.id_usuario, tipo: 'salida', cantidad_cambio: cambio, motivo: `perdida:${causa}`, referencia_tipo: REFERENCIA_PERDIDA, referencia_id: null, fecha }, t);
+      if (valoracion !== null) await repositorio.crearPerdidaValorada({ idMovimiento: id_movimiento, idProducto, idUsuario: actor.id_usuario, causa, cantidad, costoUnitario: valoracion.costo_unitario, valorPerdida: valoracion.valor_perdida, observacion: observacion ?? null, fecha }, t);
       const detalle = { resultado: 'exito', id_movimiento, id_producto: idProducto, causa, cantidad, cantidad_cambio: cambio, stock_anterior: inventario.stock_actual, stock_nuevo: nuevo };
       if (observacion !== undefined) detalle.observacion = observacion;
+      Object.assign(detalle, valoracion === null ? { valorada: false } : { valorada: true, ...valoracion });
       if (claveHuella !== undefined) Object.assign(detalle, { clave_huella: claveHuella, cuerpo_huella: cuerpoHuella });
       await auditoria(actor, ACCION_PERDIDA, idProducto, detalle, fecha, t);
-      return { id_movimiento, id_producto: idProducto, tipo: 'salida', causa, cantidad, cantidad_cambio: cambio, stock_anterior: inventario.stock_actual, stock_actual: nuevo, stock_minimo: inventario.stock_minimo, estado: estadoDe(nuevo, inventario.stock_minimo), repetida: false };
+      return { id_movimiento, id_producto: idProducto, tipo: 'salida', causa, cantidad, cantidad_cambio: cambio, stock_anterior: inventario.stock_actual, stock_actual: nuevo, stock_minimo: inventario.stock_minimo, estado: estadoDe(nuevo, inventario.stock_minimo), repetida: false, valorada: valoracion !== null, ...(valoracion ?? {}) };
     });
+  }
+
+  async function listarPerdidas(actor, consulta) {
+    const filtros = leerConsultaPerdidas(consulta);
+    await autorizarPermisos(actor, [PERMISOS_INVENTARIO.perdidas]);
+    if (typeof repositorio.listarPerdidas !== 'function') throw noDisponible();
+    const mes = leerMes(filtros.mes ?? mesActualEcuador(ahora()));
+    if (mes === null) throw invalida();
+    const { filas, total, valorTotal } = await leer(() => repositorio.listarPerdidas({ inicio: mes.inicio, fin: mes.fin, idProducto: filtros.producto, pagina: filtros.pagina, limite: filtros.limite }));
+    return { mes: mes.mes, datos: filas, paginacion: { pagina: filtros.pagina, limite: filtros.limite, total }, total_mes: { registros: total, valor_perdida: valorTotal } };
   }
 
   async function definirMinimo(actor, idProducto, entrada) {
@@ -219,6 +256,7 @@ export function crearInventarioService({ repositorio, autorizarPermisos, enTrans
     registrarSalida: (actor, idProducto, entrada) => registrarMovimiento(actor, idProducto, entrada, 'salida'),
     registrarAjuste: (actor, idProducto, entrada) => registrarMovimiento(actor, idProducto, entrada, 'ajuste'),
     registrarPerdida,
+    listarPerdidas,
     definirMinimo
   });
 }

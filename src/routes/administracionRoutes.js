@@ -31,7 +31,8 @@ export function registrarRutasAdministracion({ app, express, controlador }) {
   if (typeof controlador.listarInventario === 'function') {
     app.get('/api/admin/inventario', controlador.autenticarAdmin, controlador.listarInventario);
     app.post('/api/admin/inventario/perdidas', controlador.autenticarAdmin, corto, controlador.registrarPerdidaInventario);
-    app.get('/api/admin/inventario/:id_producto/movimientos', controlador.autenticarAdmin, controlador.listarMovimientosInventario);
+    app.get('/api/admin/inventario/perdidas', controlador.autenticarAdmin, controlador.listarPerdidasInventario);
+  app.get('/api/admin/inventario/:id_producto/movimientos', controlador.autenticarAdmin, controlador.listarMovimientosInventario);
     app.post('/api/admin/inventario/:id_producto/entradas', controlador.autenticarAdmin, corto, controlador.registrarEntradaInventario);
     app.post('/api/admin/inventario/:id_producto/salidas', controlador.autenticarAdmin, corto, controlador.registrarSalidaInventario);
     app.post('/api/admin/inventario/:id_producto/ajustes', controlador.autenticarAdmin, corto, controlador.registrarAjusteInventario);

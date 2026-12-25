@@ -1,10 +1,11 @@
 import { ErrorInventarioRepository } from '../../src/repositories/inventarioRepository.js';
 import { crearAlmacenCuentasAdmin } from './cuentasAdminDobles.js';
 
-export function crearAlmacenInventario({ cuentas, permisos, rolPermisos, auditorias, productos, inventarios, movimientos = [], fallos = {} }) {
+export function crearAlmacenInventario({ cuentas, permisos, rolPermisos, auditorias, productos, inventarios, movimientos = [], costos = new Map(), perdidasValoradas = [], fallos = {} }) {
   const base = crearAlmacenCuentasAdmin({ cuentas, permisos, rolPermisos, auditorias, fallos });
   let siguienteMovimiento = 1000;
-  const contadores = { bloqueos: 0, lecturas: 0 };
+  const contadores = { bloqueos: 0, lecturas: 0, costos: 0, listadosPerdidas: 0 };
+  const ultimaConsultaPerdidas = { valor: null };
 
   const fila = (id) => inventarios.find((i) => i.id_producto === id);
   const revisarLectura = () => { contadores.lecturas += 1; if (fallos.lecturaInventario) throw new ErrorInventarioRepository('consulta_fallida'); };
@@ -67,6 +68,28 @@ export function crearAlmacenInventario({ cuentas, permisos, rolPermisos, auditor
       t.deshacer.push(() => { movimientos.splice(movimientos.indexOf(nuevo), 1); });
       return { id_movimiento: nuevo.id_movimiento };
     },
+    async leerCostoProducto(id, t) {
+      contadores.costos += 1;
+      if (fallos.costo) throw new ErrorInventarioRepository('consulta_fallida');
+      return costos.has(id) ? costos.get(id) : null;
+    },
+    async crearPerdidaValorada({ idMovimiento, idProducto, idUsuario, causa, cantidad, costoUnitario, valorPerdida, observacion = null, fecha }, t) {
+      if (fallos.perdidaValorada) throw new ErrorInventarioRepository('escritura_fallida');
+      if (perdidasValoradas.some((p) => p.id_movimiento === idMovimiento)) throw new ErrorInventarioRepository('escritura_fallida');
+      const nueva = { id_perdida: String(perdidasValoradas.length + 1), id_movimiento: idMovimiento, id_producto: idProducto, id_usuario: idUsuario, causa, cantidad, costo_unitario: costoUnitario, valor_perdida: valorPerdida, observacion, fecha: fecha.toISOString() };
+      perdidasValoradas.push(nueva);
+      t.deshacer.push(() => { perdidasValoradas.splice(perdidasValoradas.indexOf(nueva), 1); });
+      return { id_perdida: nueva.id_perdida };
+    },
+    async listarPerdidas({ inicio, fin, idProducto, pagina, limite }) {
+      revisarLectura();
+      contadores.listadosPerdidas += 1;
+      ultimaConsultaPerdidas.valor = { inicio, fin, idProducto, pagina, limite };
+      const filtradas = perdidasValoradas.filter((p) => new Date(p.fecha) >= inicio && new Date(p.fecha) < fin && (idProducto === undefined || p.id_producto === idProducto)).sort((a, b) => Number(b.id_perdida) - Number(a.id_perdida));
+      const centimos = filtradas.reduce((suma, p) => suma + BigInt(p.valor_perdida.replace('.', '')), 0n);
+      const texto = String(centimos).padStart(3, '0');
+      return { total: filtradas.length, valorTotal: `${texto.slice(0, -2)}.${texto.slice(-2)}`, filas: filtradas.slice((pagina - 1) * limite, pagina * limite).map((p) => ({ id_perdida: p.id_perdida, fecha: p.fecha, producto: productos.find((x) => x.id_producto === p.id_producto)?.nombre ?? 'Producto', causa: p.causa, cantidad: p.cantidad, costo_unitario: p.costo_unitario, valor_perdida: p.valor_perdida })) };
+    },
     async buscarPorClave({ idUsuario, accion, huella }, t) {
       const coincidentes = [...auditorias, ...(t?.pendientes ?? [])].filter((a) => a.id_usuario === idUsuario && a.accion === accion && a.detalle?.clave_huella === huella);
       return coincidentes.length === 0 ? null : coincidentes[coincidentes.length - 1].detalle;
@@ -78,5 +101,5 @@ export function crearAlmacenInventario({ cuentas, permisos, rolPermisos, auditor
     }
   };
 
-  return { ...base, repositorio, contadores, inventarios, movimientos };
+  return { ...base, repositorio, contadores, inventarios, movimientos, costos, perdidasValoradas, ultimaConsultaPerdidas };
 }

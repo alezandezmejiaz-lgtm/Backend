@@ -141,6 +141,7 @@ export function crearAdministracionController({ sesion, administracion, resolver
     }),
     ...(inventario === undefined ? {} : {
       listarInventario: manejar(async (req, res) => res.status(200).json(await inventario.listarExistencias(res.locals.usuario, req.query))),
+      listarPerdidasInventario: manejar(async (req, res) => res.status(200).json(await inventario.listarPerdidas(res.locals.usuario, req.query))),
       listarMovimientosInventario: manejar(async (req, res) => res.status(200).json(await inventario.listarMovimientos(res.locals.usuario, req.params.id_producto, req.query))),
       registrarEntradaInventario: manejar(async (req, res) => { const r = await inventario.registrarEntrada(res.locals.usuario, req.params.id_producto, req.body); res.status(r.repetida ? 200 : 201).json(r); }),
       registrarSalidaInventario: manejar(async (req, res) => { const r = await inventario.registrarSalida(res.locals.usuario, req.params.id_producto, req.body); res.status(r.repetida ? 200 : 201).json(r); }),

@@ -94,15 +94,15 @@ test('pérdida válida: descuenta con bloqueo, registra una salida con motivo no
   const { pedir, sesionAdmin, stock, movimientos, auditorias } = await montar(t);
   const r = await pedir('POST', RUTA, { token: await sesionAdmin(), cuerpo: cuerpo({ observacion: 'Se cayó la caja' }) });
   assert.deepEqual([r.estado, r.cabeceras.get('cache-control')], [201, 'no-store']);
-  assert.deepEqual(r.cuerpo, { id_movimiento: movimientos[0].id_movimiento, id_producto: '10', tipo: 'salida', causa: 'danado', cantidad: 2, cantidad_cambio: -2, stock_anterior: 5, stock_actual: 3, stock_minimo: 2, estado: 'disponible', repetida: false });
+  assert.deepEqual(r.cuerpo, { id_movimiento: movimientos[0].id_movimiento, id_producto: '10', tipo: 'salida', causa: 'danado', cantidad: 2, cantidad_cambio: -2, stock_anterior: 5, stock_actual: 3, stock_minimo: 2, estado: 'disponible', repetida: false, valorada: false });
   assert.equal(stock(), 3);
   assert.deepEqual(movimientos.map((m) => [m.tipo, m.cantidad_cambio, m.motivo, m.referencia_tipo, m.referencia_id, m.id_usuario, m.id_producto]), [['salida', -2, 'perdida:danado', 'perdida', null, '1', '10']]);
   assert.equal(movimientos[0].motivo.includes('caja'), false);
   assert.equal(auditorias.length, 1);
   assert.deepEqual([auditorias[0].accion, auditorias[0].entidad, auditorias[0].id_registro, auditorias[0].id_usuario], ['registrar_perdida', 'inventarios', '10', '1']);
-  assert.deepEqual(auditorias[0].detalle, { resultado: 'exito', id_movimiento: movimientos[0].id_movimiento, id_producto: '10', causa: 'danado', cantidad: 2, cantidad_cambio: -2, stock_anterior: 5, stock_nuevo: 3, observacion: 'Se cayó la caja' });
+  assert.deepEqual(auditorias[0].detalle, { resultado: 'exito', id_movimiento: movimientos[0].id_movimiento, id_producto: '10', causa: 'danado', cantidad: 2, cantidad_cambio: -2, stock_anterior: 5, stock_nuevo: 3, observacion: 'Se cayó la caja', valorada: false });
   assert.equal(movimientos.some((m) => ['venta', 'reversion'].includes(m.tipo) || m.referencia_id !== null), false);
-  assert.equal(JSON.stringify([r.cuerpo, movimientos, auditorias]).match(/costo|valor|precio|venta_|pedido/i), null);
+  assert.equal(JSON.stringify([r.cuerpo, movimientos, auditorias]).match(/costo|valor(?!ada)|precio|venta_|pedido/i), null);
 });
 
 test('las tres causas generan exactamente perdida:danado, perdida:roto y perdida:caducado; sin observación no se audita ninguna', async (t) => {

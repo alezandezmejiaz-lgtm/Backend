@@ -81,6 +81,9 @@ import { registrarRutasAsistentes } from '../routes/asistentesRoutes.js';
 import { crearIvaCostosService } from '../services/ivaCostosService.js';
 import { crearIvaCostosController } from '../controllers/ivaCostosController.js';
 import { registrarRutasIvaCostos } from '../routes/ivaCostosRoutes.js';
+import { crearGastosService } from '../services/gastosService.js';
+import { crearGastosController } from '../controllers/gastosController.js';
+import { registrarRutasGastos } from '../routes/gastosRoutes.js';
 import { crearVerificacionPagosService } from '../services/verificacionPagosService.js';
 import { crearVerificacionPagoController } from '../controllers/verificacionPagoController.js';
 import { registrarRutasVerificacionPago } from '../routes/verificacionPagoRoutes.js';
@@ -184,6 +187,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   const servicioReportes = repositorios.reportes === undefined ? undefined : crearReportesService({ repositorio: repositorios.reportes, autorizarPermisos: sesion.autorizarPermisos });
   const servicioNotificaciones = repositorios.notificaciones === undefined ? undefined : crearNotificacionesService({ repositorio: repositorios.notificaciones });
   const servicioIvaCostos = repositorios.ivaCostos === undefined ? undefined : crearIvaCostosService({ repositorio: repositorios.ivaCostos, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
+  const servicioGastos = repositorios.gastos === undefined ? undefined : crearGastosService({ repositorio: repositorios.gastos, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   const servicioInventario = repositorios.inventario === undefined ? undefined : crearInventarioService({ repositorio: repositorios.inventario, autorizarPermisos: sesion.autorizarPermisos, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   // TSK-118: servicio de recuperacion asistida; solo existe con los repositorios inyectados, y sin el no cambia el comportamiento actual.
   const servicioRestablecimiento = repositorios.restablecimiento === undefined ? undefined : (() => {
@@ -303,6 +307,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin, inventario: servicioInventario, configuracion: servicioConfiguracion, clientes: servicioClientes, reportes: servicioReportes }) });
   // Rutas de registro y sesion de Usuario; TSK-118: incluye el canje publico del codigo si hay servicio de restablecimiento.
   registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento, perfilUsuario: servicioPerfilUsuario, direcciones: servicioDirecciones }) });
+  if (servicioGastos !== undefined) registrarRutasGastos({ app, express, controlador: crearGastosController({ sesion, gastos: servicioGastos }) });
   if (servicioIvaCostos !== undefined) registrarRutasIvaCostos({ app, express, controlador: crearIvaCostosController({ sesion, ivaCostos: servicioIvaCostos }) });
   if (asistentes !== undefined) registrarRutasAsistentes({ app, express, controlador: crearAsistentesController({ sesionUsuario, sesionAdmin: sesion, asistentes }) });
   if (catalogoPublico !== undefined) registrarRutasCatalogoPublico({ app, controlador: crearCatalogoPublicoController({ catalogo: catalogoPublico }) });
