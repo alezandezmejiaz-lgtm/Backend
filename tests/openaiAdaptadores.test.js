@@ -86,7 +86,8 @@ test('texto: llama a /v1/responses con instrucciones, mensaje y contexto como da
   assert.equal(cuerpo.instructions, 'Eres el asistente de catálogo.');
   assert.equal(cuerpo.store, false);
   assert.equal(cuerpo.max_output_tokens <= 300, true);
-  assert.equal(cuerpo.temperature <= 0.3, true);
+  assert.equal('temperature' in cuerpo, false);
+  assert.deepEqual(Object.keys(cuerpo).sort(), ['input', 'instructions', 'max_output_tokens', 'model', 'store']);
   const partes = cuerpo.input[0].content;
   assert.equal(cuerpo.input[0].role, 'user');
   assert.equal(partes.length, 2);
@@ -194,6 +195,26 @@ test('texto: respuesta vacía, excesiva, incompleta, sin salida o con error cont
   assert.equal(salidas.some((linea) => linea.includes(CLAVE)), false);
 });
 
+test('texto: el cuerpo enviado nunca contiene temperature, con ningún modelo configurado', async () => {
+  for (const modelo of [undefined, 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-5.6-luna']) {
+    const fetchImpl = crearFetch(() => respuestaTexto('ok'));
+    const entorno = modelo === undefined ? ENTORNO : { ...ENTORNO, LICORERIA_OPENAI_MODELO_TEXTO: modelo };
+    await crearAdaptadoresOpenAI({ entorno, fetchImpl }).generador.generar(entradaTexto());
+    const cuerpo = JSON.parse(fetchImpl.llamadas[0].opciones.body);
+    assert.equal(Object.hasOwn(cuerpo, 'temperature'), false, String(modelo));
+    assert.equal(fetchImpl.llamadas[0].opciones.body.includes('temperature'), false, String(modelo));
+  }
+});
+
+test('texto: parsea usage.input_tokens/output_tokens y output[].content[].text; status incomplete con uso se rechaza como no conforme y contabilizado', async () => {
+  const real = respuestaJson({ id: 'resp_x', status: 'completed', output: [{ type: 'reasoning', content: [{ type: 'output_text', text: 'no' }] }, { type: 'message', content: [{ type: 'output_text', text: 'Hola ' }, { type: 'output_text', text: 'mundo' }] }], usage: { input_tokens: 500, output_tokens: 100, total_tokens: 600 } });
+  const salida = await crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch(() => real) }).generador.generar(entradaTexto());
+  assert.equal(salida.texto, 'Hola mundo');
+  assert.deepEqual(salida.uso, { tokens: 600, tokens_entrada: 500, tokens_salida: 100, costo_micro: 1000, costo_usd: '0.001000' });
+  const incompleta = respuestaJson({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'message', content: [{ type: 'output_text', text: 'parcial' }] }], usage: { input_tokens: 400, output_tokens: 300 } });
+  await assert.rejects(crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch(() => incompleta) }).generador.generar(entradaTexto()), (error) => error instanceof ErrorAdministracion && error.estado === 503 && error.codigo === 'respuesta_no_valida' && error.respondio === true && error.uso.tokens === 700 && error.uso.tokens_entrada === 400 && error.uso.tokens_salida === 300 && error.uso.costo_micro === 1900);
+});
+
 test('texto: entradas inválidas se rechazan antes de llamar a la red', async () => {
   const fetchImpl = crearFetch(() => respuestaTexto('ok'));
   const { generador } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl });
@@ -279,6 +300,15 @@ test('transcripción: multipart con modelo, idioma, formato y archivo, costo por
   assert.deepEqual(propia.uso, { unidades: 60000, costo_micro: 3000, costo_usd: '0.003000' });
 });
 
+test('transcripción: usa usage.seconds de la respuesta real para el costo y, si no existe o no es válido, la duración recibida', async () => {
+  const conUso = (usage) => crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch(() => respuestaJson({ text: 'hola', usage })) }).transcriptor.transcribir({ audio: WEBM, duracionMs: 60000 });
+  assert.deepEqual(await conUso({ type: 'duration', seconds: 30 }), { texto: 'hola', uso: { unidades: 30000, costo_micro: 2250, costo_usd: '0.002250' } });
+  assert.deepEqual((await conUso({ type: 'duration', seconds: 2.5 })).uso, { unidades: 2500, costo_micro: 188, costo_usd: '0.000188' });
+  for (const usage of [undefined, null, {}, { type: 'duration' }, { type: 'duration', seconds: 0 }, { type: 'duration', seconds: -3 }, { type: 'duration', seconds: '30' }, { type: 'duration', seconds: Number.NaN }, { type: 'duration', seconds: Infinity }, { type: 'tokens', input_tokens: 5 }]) {
+    assert.deepEqual((await conUso(usage)).uso, { unidades: 60000, costo_micro: 4500, costo_usd: '0.004500' }, JSON.stringify(usage));
+  }
+});
+
 test('transcripción: entradas inválidas, formato desconocido y respuesta sin texto se rechazan', async () => {
   const fetchImpl = crearFetch(() => respuestaJson({ texto: 'x' }));
   const { transcriptor } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl });
@@ -322,6 +352,32 @@ test('voz en tiempo real: crea un secreto efímero, no devuelve la clave permane
   await proveedorVozTiempoReal.crearSesion({ idSesion: otra, instrucciones: 'x', duracionMaximaMs: 120000, vigenteHasta: new Date(reloj + 99999999) });
   assert.equal(JSON.parse(fetchImpl.llamadas[2].opciones.body).expires_after.seconds, 7200);
   assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion: otra, referencia: otra }), { uso: { unidades: 1 } });
+});
+
+test('voz en tiempo real: lee value como secreto efímero y session.id como referencia, sin devolver nada más de la respuesta', async () => {
+  let reloj = 5000000;
+  const respuesta = { value: 'ek_efimero_ficticio_456', expires_at: 1790000000, session: { id: 'sess_proveedor_001', type: 'realtime', model: 'gpt-realtime-2.1-mini', instructions: 'otras', client_secret: 'no-debe-salir' }, extra: 'no-debe-salir' };
+  const fetchImpl = crearFetch(() => respuestaJson(respuesta));
+  const { proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl, ahora: () => reloj });
+  const idSesion = 'a1'.repeat(16);
+  const creada = await proveedorVozTiempoReal.crearSesion({ idSesion, instrucciones: 'Eres el asistente.', duracionMaximaMs: 120000, vigenteHasta: new Date(reloj + 300000) });
+  assert.deepEqual(creada, { referencia: 'sess_proveedor_001', cliente: { url: 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini', secreto_efimero: 'ek_efimero_ficticio_456' } });
+  assert.equal(JSON.stringify(creada).includes('no-debe-salir'), false);
+  assert.equal(JSON.stringify(creada).includes(CLAVE), false);
+  reloj += 20000;
+  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion, referencia: 'sess_proveedor_001' }), { uso: { unidades: 20000 } });
+  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion, referencia: 'sess_proveedor_001' }), {});
+  const otra = 'b2'.repeat(16);
+  await proveedorVozTiempoReal.crearSesion({ idSesion: otra, instrucciones: 'x', duracionMaximaMs: 120000, vigenteHasta: new Date(reloj + 300000) });
+  reloj += 7000;
+  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion: otra }), { uso: { unidades: 7000 } });
+  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion: otra }), {});
+  for (const session of [undefined, {}, { id: '' }, { id: 5 }, { id: 'con\nsalto' }, { id: ' espacio' }, { id: 'ek_efimero_ficticio_456' }, { id: 'x'.repeat(300) }]) {
+    const adaptador = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch(() => respuestaJson({ value: 'ek_efimero_ficticio_456', session })), ahora: () => reloj }).proveedorVozTiempoReal;
+    const sinReferencia = await adaptador.crearSesion({ idSesion, instrucciones: 'x', duracionMaximaMs: 1000, vigenteHasta: new Date(reloj + 60000) });
+    assert.equal(sinReferencia.referencia, idSesion, JSON.stringify(session));
+    assert.deepEqual(Object.keys(sinReferencia).sort(), ['cliente', 'referencia']);
+  }
 });
 
 test('voz en tiempo real: sin secreto válido, con la clave permanente como secreto o con entradas inválidas responde 503 sin registrar sesión', async () => {

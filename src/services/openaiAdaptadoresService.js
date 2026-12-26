@@ -11,7 +11,6 @@ export const MODELO_TRANSCRIPCION_PREDETERMINADO = 'gpt-transcribe';
 export const MODELO_VOZ_PREDETERMINADO = 'gpt-realtime-2.1-mini';
 export const MAXIMO_TOKENS_SALIDA = 300;
 export const MAXIMO_CARACTERES_RESPUESTA = 500;
-export const TEMPERATURA = 0.2;
 export const TIEMPO_MAXIMO_PREDETERMINADO_MS = 15000;
 export const MICRO_POR_MILISEGUNDO_VOZ_TIEMPO_REAL_COTA_CONSERVADORA_USD_006_POR_MINUTO = 1;
 
@@ -27,6 +26,7 @@ export const TARIFAS_MODELO = Object.freeze({
 const MINIMO_SEGUNDOS_SECRETO = 10;
 const MAXIMO_SEGUNDOS_SECRETO = 7200;
 const MAXIMO_SECRETO = 2048;
+const MAXIMO_REFERENCIA = 256;
 const FORMATO_MODELO = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const CONTROL = /\p{Cc}/u;
 const TIPOS_AUDIO = Object.freeze({
@@ -175,7 +175,6 @@ export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, 
           ]
         }],
         max_output_tokens: MAXIMO_TOKENS_SALIDA,
-        temperature: TEMPERATURA,
         store: false
       }
     }, signal);
@@ -198,11 +197,14 @@ export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, 
     formulario.append('file', new Blob([audio], { type: formato.tipo }), `audio.${formato.extension}`);
     const cuerpo = await llamar(URL_TRANSCRIPCIONES, { formulario }, signal);
     if (typeof cuerpo.text !== 'string') throw falla('respuesta_no_valida');
-    const costo = costoTranscripcionMicro(duracionMs, modeloTranscripcion);
-    return { texto: cuerpo.text.trim(), uso: { unidades: duracionMs, costo_micro: costo, costo_usd: microATextoUsd(costo) } };
+    const segundos = cuerpo.usage?.seconds;
+    const unidades = typeof segundos === 'number' && Number.isFinite(segundos) && segundos > 0 && Number.isSafeInteger(Math.ceil(Math.round(segundos * 1e6) / 1000)) ? Math.ceil(Math.round(segundos * 1e6) / 1000) : duracionMs;
+    const costo = costoTranscripcionMicro(unidades, modeloTranscripcion);
+    return { texto: cuerpo.text.trim(), uso: { unidades, costo_micro: costo, costo_usd: microATextoUsd(costo) } };
   }
 
   const sesionesVoz = new Map();
+  const referenciasPorSesion = new Map();
 
   async function crearSesion({ idSesion, instrucciones, duracionMaximaMs, vigenteHasta, signal } = {}) {
     if (typeof idSesion !== 'string' || idSesion === '' || typeof instrucciones !== 'string' || instrucciones.trim() === '' || !Number.isSafeInteger(duracionMaximaMs) || duracionMaximaMs < 1 || !(vigenteHasta instanceof Date) || Number.isNaN(vigenteHasta.getTime())) throw falla('entrada_no_valida');
@@ -216,15 +218,19 @@ export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, 
     }, signal);
     const secreto = cuerpo.value;
     if (typeof secreto !== 'string' || secreto === '' || secreto.length > MAXIMO_SECRETO || secreto !== secreto.trim() || CONTROL.test(secreto) || secreto === clave) throw falla('respuesta_no_valida');
-    sesionesVoz.set(idSesion, { inicio, duracionMaximaMs });
-    return { referencia: idSesion, cliente: { url: `${URL_CLIENTE_REALTIME}?model=${encodeURIComponent(modeloVoz)}`, secreto_efimero: secreto } };
+    const idProveedor = cuerpo.session?.id;
+    const referencia = typeof idProveedor === 'string' && idProveedor !== '' && idProveedor.length <= MAXIMO_REFERENCIA && idProveedor === idProveedor.trim() && !CONTROL.test(idProveedor) && idProveedor !== secreto && idProveedor !== clave ? idProveedor : idSesion;
+    sesionesVoz.set(referencia, { inicio, duracionMaximaMs });
+    referenciasPorSesion.set(idSesion, referencia);
+    return { referencia, cliente: { url: `${URL_CLIENTE_REALTIME}?model=${encodeURIComponent(modeloVoz)}`, secreto_efimero: secreto } };
   }
 
   async function cerrar({ idSesion, referencia } = {}) {
-    const llave = typeof referencia === 'string' && sesionesVoz.has(referencia) ? referencia : idSesion;
+    const llave = typeof referencia === 'string' && sesionesVoz.has(referencia) ? referencia : referenciasPorSesion.get(idSesion);
     const sesion = sesionesVoz.get(llave);
     if (sesion === undefined) return {};
     sesionesVoz.delete(llave);
+    for (const [id, valor] of referenciasPorSesion) if (valor === llave) referenciasPorSesion.delete(id);
     const transcurrido = Math.max(1, Math.round(ahora() - sesion.inicio));
     return { uso: { unidades: Math.min(transcurrido, sesion.duracionMaximaMs) } };
   }
