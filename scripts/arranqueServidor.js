@@ -90,6 +90,7 @@ import { crearCatalogoPublicoService } from '../src/services/catalogoPublicoServ
 import { crearAsistentesService, crearProveedoresDeContexto, crearRegistroDeEventos } from '../src/services/asistentesService.js';
 import { crearPedidoConsultaService } from '../src/services/pedidoConsultaService.js';
 import { crearAdaptadoresOpenAI } from '../src/services/openaiAdaptadoresService.js';
+import { opcionesPresupuestoIa } from '../src/config/composicionPresupuestoIa.js';
 import { crearAlmacenDesdeEntorno } from '../src/services/comprobanteAlmacenService.js';
 // TSK-091: repositorio de solo consulta de pedidos (E2, E3, E6 y E7).
 import { crearPedidoConsultaRepository } from '../src/repositories/pedidoConsultaRepository.js';
@@ -430,7 +431,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   const push = crearPushBeamsDesdeEntorno(entorno);
   const adaptadoresIa = crearAdaptadoresOpenAI({ entorno });
   const presupuestoAsistentesRepository = crearPresupuestoAsistentesRepository({ sequelize });
-  const presupuestoAsistentes = crearPresupuestoAsistentesService({ repositorio: presupuestoAsistentesRepository, enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
+  const presupuestoAsistentes = crearPresupuestoAsistentesService({ repositorio: presupuestoAsistentesRepository, enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t), ...opcionesPresupuestoIa(adaptadoresIa) });
     crearBarridoPeriodico({ presupuesto: presupuestoAsistentes }).iniciar();
   // Entrega lo que recibe componerServidorLocal; «verificarEdad» solo aparece cuando existe.
   return {

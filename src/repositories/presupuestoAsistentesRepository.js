@@ -93,7 +93,7 @@ export function crearPresupuestoAsistentesRepository({ sequelize } = {}) {
       const reserva = filas.find((fila) => fila.accion === 'ia_reserva');
       if (reserva === undefined) return null;
       const detalle = aObjeto(reserva.detalle);
-      return { idUsuario: reserva.id_usuario === null || reserva.id_usuario === undefined ? null : String(reserva.id_usuario), micro: aMicro(detalle.micro), modalidad: String(detalle.modalidad), asistente: String(detalle.asistente), cerrada: filas.some((fila) => fila.accion === 'ia_consumo' || fila.accion === 'ia_liberacion') };
+      return { idUsuario: reserva.id_usuario === null || reserva.id_usuario === undefined ? null : String(reserva.id_usuario), micro: aMicro(detalle.micro), modalidad: String(detalle.modalidad), asistente: String(detalle.asistente), ttlMs: detalle.ttl_ms === undefined || detalle.ttl_ms === null ? null : Number(detalle.ttl_ms), cerrada: filas.some((fila) => fila.accion === 'ia_consumo' || fila.accion === 'ia_liberacion') };
     }, 'consulta_fallida');
   }
 

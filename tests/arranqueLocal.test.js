@@ -12,11 +12,12 @@ import { DESTINO_AISLADO, NODE_ENV_EXIGIDO, USUARIO_MYSQL } from '../scripts/arr
 import { BASE_INTEGRACION, USUARIO_INTEGRACION, comprobarCondicionesIntegracion, leerConfiguracionIntegracion } from '../scripts/arranqueIntegracion.js';
 import { BASE_LOCAL, ErrorArranqueLocal, ORIGENES_CORS_LOCAL, TABLAS_LOCAL, USUARIO_LOCAL, VARIABLES_COMPOSICION_LOCAL, arrancarLocal, comprobarCondicionesLocal, construirEntornoComposicionLocal, construirOpcionesLocal, leerConfiguracionLocal } from '../scripts/arranqueLocal.js';
 import { abrirServidorLocal } from './dobles/servidorLocal.js';
+import { VARIABLES_ASISTENTES_IA } from '../src/config/variablesAsistentesIa.js';
 
 const CLAVE = 'clave-ficticia-local-oficial';
 const HUELLAS = Object.freeze({
-  'scripts/arranqueServidor.js': '90667996dd45d39e73fd401cc0b67047287ac2255d428aff7b6cd41b07228f59',
-  'scripts/arranqueIntegracion.js': 'f230c469718b031c8a095700bac274469d1dbec0f59cb8b82a561fcf535ad7c1',
+  'scripts/arranqueServidor.js': '7cf4ca9550c01b972c1ebe6631b2d13966bb4c2dd81493be7aa5fa0b68d67067',
+  'scripts/arranqueIntegracion.js': '557430b3d3ef2bbd5a0ea8d9eb9f24c19751eba122913f1d78d5fdb04f226534',
   'scripts/servidorPruebasAisladas.js': 'c77e174042aa905afa361d1694026da2b987878b9f266c652e9e44507e3f6f82'
 });
 
@@ -231,7 +232,11 @@ test('la composición solo recibe variables permitidas, las claves JWT inválida
   assert.equal(JSON.stringify(filtrado).includes(CLAVE), false);
   assert.equal(JSON.stringify(filtrado).includes('sk-ficticia'), false);
   assert.equal(Object.isFrozen(filtrado), true);
-  assert.equal(VARIABLES_COMPOSICION_LOCAL.some((nombre) => /OPENAI|LICORERIA_MYSQL/.test(nombre)), false);
+  assert.equal(VARIABLES_COMPOSICION_LOCAL.some((nombre) => /LICORERIA_MYSQL/.test(nombre) || (/OPENAI/.test(nombre) && !VARIABLES_ASISTENTES_IA.includes(nombre))), false);
+  assert.deepEqual(VARIABLES_COMPOSICION_LOCAL.filter((nombre) => /OPENAI/.test(nombre)), [...VARIABLES_ASISTENTES_IA]);
+  assert.equal(VARIABLES_COMPOSICION_LOCAL.includes('OPENAI_API_KEY'), false);
+  const conIa = construirEntornoComposicionLocal({ ...entorno, LICORERIA_OPENAI_API_KEY: 'sk-ficticia-ia', LICORERIA_OPENAI_MODELO_TEXTO: 'modelo-x', LICORERIA_OPENAI_MODELO_VOZ: 'voz-x' });
+  assert.deepEqual([conIa.LICORERIA_OPENAI_API_KEY, conIa.LICORERIA_OPENAI_MODELO_TEXTO, conIa.LICORERIA_OPENAI_MODELO_VOZ, conIa.OPENAI_API_KEY, conIa.LICORERIA_MYSQL_CLAVE], ['sk-ficticia-ia', 'modelo-x', 'voz-x', undefined, undefined]);
   const conClaves = crearDobles();
   await arrancar(conClaves, { ...entorno, JWT_CLAVE_USUARIO: 'u'.repeat(40) });
   const composicion = conClaves.eventos.composiciones.find((c) => c.origenesCors !== undefined);

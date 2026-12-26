@@ -16,6 +16,7 @@ export const TIEMPO_MAXIMO_PREDETERMINADO_MS = 15000;
 export const MICRO_POR_TOKEN_ENTRADA_DECIMAS = 1;
 export const MICRO_POR_TOKEN_SALIDA_DECIMAS = 5;
 export const MICRO_POR_MILISEGUNDO_AUDIO_VEINTAVOS = 1;
+export const MICRO_POR_MILISEGUNDO_VOZ_TIEMPO_REAL_COTA_CONSERVADORA_USD_006_POR_MINUTO = 1;
 
 const MINIMO_SEGUNDOS_SECRETO = 10;
 const MAXIMO_SEGUNDOS_SECRETO = 7200;
@@ -46,6 +47,23 @@ export function costoTextoMicro({ tokensEntrada, tokensSalida }) {
 
 export function costoTranscripcionMicro(duracionMs) {
   return Math.ceil((duracionMs * MICRO_POR_MILISEGUNDO_AUDIO_VEINTAVOS) / 20);
+}
+
+export function estimarCostoOpenAI(modalidad, tamano, { tiempoReal = false } = {}) {
+  if (!Number.isSafeInteger(tamano) || tamano < 0 || !Number.isSafeInteger(tamano * 10)) throw new TypeError('Tamano de estimacion no valido.');
+  let costo;
+  if (modalidad === 'texto') costo = costoTextoMicro({ tokensEntrada: 0, tokensSalida: tamano });
+  else if (modalidad === 'transcripcion') costo = tiempoReal === true ? tamano * MICRO_POR_MILISEGUNDO_VOZ_TIEMPO_REAL_COTA_CONSERVADORA_USD_006_POR_MINUTO : costoTranscripcionMicro(tamano);
+  else throw new TypeError('Modalidad de estimacion no valida.');
+  if (!Number.isSafeInteger(costo)) throw new TypeError('Estimacion fuera de rango.');
+  return costo;
+}
+
+function noConforme(uso) {
+  const error = falla('respuesta_no_valida');
+  error.respondio = true;
+  if (uso !== undefined) error.uso = uso;
+  return error;
 }
 
 function errorDeRed(error, limite, signal) {
@@ -133,10 +151,11 @@ export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, 
         store: false
       }
     }, signal);
-    if (cuerpo.status === 'incomplete' || (cuerpo.error !== undefined && cuerpo.error !== null)) throw falla('respuesta_no_valida');
-    const texto = textoDeRespuestas(cuerpo);
-    if (!respuestaConforme(texto)) throw falla('respuesta_no_valida');
     const uso = usoDeTexto(cuerpo.usage);
+    if (cuerpo.status === 'incomplete') throw noConforme(uso);
+    if (cuerpo.error !== undefined && cuerpo.error !== null) throw uso === undefined ? falla('respuesta_no_valida') : noConforme(uso);
+    const texto = textoDeRespuestas(cuerpo);
+    if (!respuestaConforme(texto)) throw noConforme(uso);
     return uso === undefined ? { texto: texto.trim() } : { texto: texto.trim(), uso };
   }
 

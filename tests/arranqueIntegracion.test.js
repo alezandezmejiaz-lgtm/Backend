@@ -10,6 +10,7 @@ import { componerServidorLocal } from '../src/config/composicionAdministracion.j
 import { DESTINO_AISLADO, NODE_ENV_EXIGIDO, USUARIO_MYSQL, comprobarCondicionesArranque, construirOpcionesComposicion } from '../scripts/arranqueServidor.js';
 import { BASE_INTEGRACION, ErrorArranqueIntegracion, ORIGENES_CORS_INTEGRACION, TABLAS_INTEGRACION, USUARIO_INTEGRACION, VARIABLES_COMPOSICION, arrancarIntegracion, comprobarCondicionesIntegracion, construirEntornoComposicion, construirOpcionesIntegracion, leerConfiguracionIntegracion } from '../scripts/arranqueIntegracion.js';
 import { abrirServidorLocal } from './dobles/servidorLocal.js';
+import { VARIABLES_ASISTENTES_IA } from '../src/config/variablesAsistentesIa.js';
 
 const CLAVE = 'clave-ficticia-de-integracion';
 
@@ -217,7 +218,11 @@ test('la composición solo recibe variables permitidas: nunca las INTEGRACION_MY
   const fijas = construirEntornoComposicion({ REVOCACION_CLAVE: 'r'.repeat(40), RESTABLECIMIENTO_CLAVE: 's'.repeat(40) });
   assert.deepEqual([fijas.REVOCACION_CLAVE, fijas.RESTABLECIMIENTO_CLAVE], ['r'.repeat(40), 's'.repeat(40)]);
   assert.equal(Object.isFrozen(filtrado), true);
-  assert.equal(VARIABLES_COMPOSICION.some((nombre) => /OPENAI|INTEGRACION_MYSQL/.test(nombre)), false);
+  assert.equal(VARIABLES_COMPOSICION.some((nombre) => /INTEGRACION_MYSQL/.test(nombre) || (/OPENAI/.test(nombre) && !VARIABLES_ASISTENTES_IA.includes(nombre))), false);
+  assert.deepEqual(VARIABLES_COMPOSICION.filter((nombre) => /OPENAI/.test(nombre)), [...VARIABLES_ASISTENTES_IA]);
+  assert.equal(VARIABLES_COMPOSICION.includes('OPENAI_API_KEY'), false);
+  const conIa = construirEntornoComposicion({ ...entorno, LICORERIA_OPENAI_API_KEY: 'sk-ficticia-ia', LICORERIA_OPENAI_MODELO_TEXTO: 'modelo-x' });
+  assert.deepEqual([conIa.LICORERIA_OPENAI_API_KEY, conIa.LICORERIA_OPENAI_MODELO_TEXTO, conIa.OPENAI_API_KEY, conIa.INTEGRACION_MYSQL_CLAVE], ['sk-ficticia-ia', 'modelo-x', undefined, undefined]);
 });
 
 test('la composición real con la conexión sustituida arranca sin tocar MySQL y permite solo los orígenes locales exactos, sin comodines ni el origen de Capacitor', async (t) => {

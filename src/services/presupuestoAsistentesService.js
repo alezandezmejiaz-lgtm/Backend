@@ -71,10 +71,10 @@ export function crearPresupuestoAsistentesService({ repositorio, enTransaccion, 
     }
   }
 
-  function calcularCosto(modalidad, tamano) {
+  function calcularCosto(modalidad, tamano, tiempoReal) {
     let valor;
     try {
-      valor = estimarCosto(modalidad, tamano);
+      valor = estimarCosto(modalidad, tamano, { tiempoReal });
     } catch {
       throw noDisponible();
     }
@@ -107,7 +107,7 @@ export function crearPresupuestoAsistentesService({ repositorio, enTransaccion, 
   async function reservar({ idUsuario, asistente, modalidad, estimado, ttlMs } = {}) {
     if (estimarCosto === undefined) throw noConfigurado();
     if (!esIdentificadorValido(idUsuario) || !ASISTENTES_REGISTRADOS.includes(asistente) || !MODALIDADES_PRESUPUESTO.includes(modalidad) || !Number.isSafeInteger(estimado) || estimado < 1 || (ttlMs !== undefined && !ttlValido(ttlMs))) throw noDisponible();
-    const costo = calcularCosto(modalidad, estimado);
+    const costo = calcularCosto(modalidad, estimado, ttlMs !== undefined);
     const fecha = instante();
     const mes = mesDe(fecha);
     return transaccionar(async (t) => {
@@ -141,7 +141,7 @@ export function crearPresupuestoAsistentesService({ repositorio, enTransaccion, 
 
   async function conciliar({ id, real } = {}) {
     return cerrar(id, 'ia_consumo', (reserva) => {
-      const consumo = estimarCosto !== undefined && Number.isSafeInteger(real) && real >= 0 ? calcularCosto(reserva.modalidad, real) : reserva.micro;
+      const consumo = estimarCosto !== undefined && Number.isSafeInteger(real) && real >= 0 ? calcularCosto(reserva.modalidad, real, reserva.ttlMs !== undefined && reserva.ttlMs !== null) : reserva.micro;
       return { micro: Number(consumo), reservado_micro: Number(reserva.micro), liberado_micro: Number(reserva.micro > consumo ? reserva.micro - consumo : 0n) };
     });
   }

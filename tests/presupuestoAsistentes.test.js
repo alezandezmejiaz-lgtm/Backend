@@ -566,7 +566,7 @@ test('repositorio de presupuesto: bloqueo FOR UPDATE de la fila de menor id, sum
   assert.match(falso.llamadas[1][0], /WHERE a\.entidad = 'ia' AND a\.accion IN \('ia_reserva', 'ia_consumo'\) AND a\.fecha >= \$inicio AND a\.fecha < \$fin$/);
   assert.deepEqual([falso.llamadas[1][1].bind, falso.llamadas[1][1].transaction === t], [{ inicio, fin }, true]);
   assert.equal(await repo.existeAlerta({ inicio, fin }, t), true);
-  assert.deepEqual(await repo.leerReserva({ idReserva: 'a'.repeat(32) }, t), { idUsuario: '7', micro: 250000n, modalidad: 'texto', asistente: 'aac-001', cerrada: true });
+  assert.deepEqual(await repo.leerReserva({ idReserva: 'a'.repeat(32) }, t), { idUsuario: '7', micro: 250000n, modalidad: 'texto', asistente: 'aac-001', ttlMs: null, cerrada: true });
   assert.match(falso.llamadas[3][0], /JSON_UNQUOTE\(JSON_EXTRACT\(a\.detalle, '\$\.id_reserva'\)\) = \$idReserva ORDER BY a\.id_auditoria ASC LIMIT 5$/);
   assert.deepEqual(await repo.contarConsultasPorAsistente({ inicio, fin }), [{ asistente: 'aac-001', consultas: 3 }]);
   assert.match(falso.llamadas[4][0], /a\.accion = 'consulta_asistente' AND a\.fecha >= \$inicio AND a\.fecha < \$fin GROUP BY asistente ORDER BY asistente ASC LIMIT 10$/);

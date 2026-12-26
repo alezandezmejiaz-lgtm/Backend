@@ -259,7 +259,13 @@ export function crearAsistentesService({ proveedores, clasificador = clasificarP
     let resultado;
     try {
       resultado = await generarConLimite({ asistente, instrucciones, mensaje, contexto });
-    } catch {
+    } catch (error) {
+      if (error?.respondio === true) {
+        const consumido = Number.isSafeInteger(error.uso?.tokens) && error.uso.tokens >= 0 ? error.uso.tokens : estimado;
+        await Promise.resolve().then(() => presupuesto.conciliar({ id: reserva.id, real: consumido })).catch(() => {});
+        await evento(conModalidad({ idUsuario, asistente, resultado: 'respuesta_no_conforme', estimado, real: consumido }), { obligatorio: true });
+        return sistema(TEXTO_NO_CONFORME, asistente);
+      }
       await Promise.resolve().then(() => presupuesto.liberar({ id: reserva.id })).catch(() => {});
       await evento(conModalidad({ idUsuario, asistente, resultado: 'error_proveedor', estimado }));
       throw new ErrorAdministracion(503, 'asistente_no_disponible');

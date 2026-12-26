@@ -62,7 +62,7 @@ export function crearLibroIa({ sinConfiguracion = false, fallos = {} } = {}) {
       pasar('leerReserva', [{ idReserva: id }]);
       const reserva = visibles(t).find((f) => f.entidad === 'ia' && f.accion === 'ia_reserva' && idReserva(f) === id);
       if (reserva === undefined) return null;
-      return { idUsuario: reserva.id_usuario === null ? null : String(reserva.id_usuario), micro: BigInt(reserva.detalle.micro), modalidad: reserva.detalle.modalidad, asistente: reserva.detalle.asistente, cerrada: cierres(t).some((c) => idReserva(c) === id) };
+      return { idUsuario: reserva.id_usuario === null ? null : String(reserva.id_usuario), micro: BigInt(reserva.detalle.micro), modalidad: reserva.detalle.modalidad, asistente: reserva.detalle.asistente, ttlMs: reserva.detalle.ttl_ms ?? null, cerrada: cierres(t).some((c) => idReserva(c) === id) };
     },
     async listarReservasVencibles({ hasta, limite }, t) {
       pasar('listarReservasVencibles', [{ hasta, limite }]);

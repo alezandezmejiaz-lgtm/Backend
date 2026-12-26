@@ -4,6 +4,7 @@ import express from 'express';
 import mysql2 from 'mysql2';
 import { Sequelize } from 'sequelize';
 import { componerServidorLocal } from '../src/config/composicionAdministracion.js';
+import { VARIABLES_ASISTENTES_IA } from '../src/config/variablesAsistentesIa.js';
 import { leerClavesJwt } from '../src/utils/credencialJwt.js';
 import { TABLAS_ESPERADAS, opcionesSequelize } from '../src/utils/verificacionLecturaMysql.js';
 import { conexionPuedeAlterarDestino, construirOpcionesComposicion, gestorDivergente, obtenerDestinoDeInstancia } from './arranqueServidor.js';
@@ -17,7 +18,7 @@ export const BASE_COPIA_PRUEBA = 'licoreria_prueba_copia';
 export const ESCUCHA_LOCAL_OFICIAL = Object.freeze({ host: '127.0.0.1', puertoPredeterminado: 3000 });
 export const ORIGENES_CORS_LOCAL = Object.freeze(['http://localhost:8100', 'http://localhost:4200', 'http://localhost:4201', 'https://localhost', 'capacitor://localhost']);
 export const TABLAS_LOCAL = Object.freeze([...TABLAS_ESPERADAS, 'tarifas_iva', 'perdidas_inventario', 'gastos_operativos']);
-export const VARIABLES_COMPOSICION_LOCAL = Object.freeze(['JWT_CLAVE_USUARIO', 'JWT_CLAVE_ADMIN', 'REVOCACION_CLAVE', 'RESTABLECIMIENTO_CLAVE', 'COMPROBANTES_DIR', 'PUSHER_BEAMS_INSTANCE_ID', 'PUSHER_BEAMS_SECRET_KEY', 'COTIZACION_CLAVE_FIRMA', 'COTIZACION_DURACION_SEGUNDOS', 'COTIZACION_KID', 'COTIZACION_TOPE_SEGUNDOS', 'PEDIDOS_CLAVE_CODIGO', 'COBERTURA_GEOJSON', 'CONFIAR_CLOUDFLARE', 'CLOUDFLARE_RANGOS']);
+export const VARIABLES_COMPOSICION_LOCAL = Object.freeze(['JWT_CLAVE_USUARIO', 'JWT_CLAVE_ADMIN', 'REVOCACION_CLAVE', 'RESTABLECIMIENTO_CLAVE', 'COMPROBANTES_DIR', 'PUSHER_BEAMS_INSTANCE_ID', 'PUSHER_BEAMS_SECRET_KEY', 'COTIZACION_CLAVE_FIRMA', 'COTIZACION_DURACION_SEGUNDOS', 'COTIZACION_KID', 'COTIZACION_TOPE_SEGUNDOS', 'PEDIDOS_CLAVE_CODIGO', 'COBERTURA_GEOJSON', 'CONFIAR_CLOUDFLARE', 'CLOUDFLARE_RANGOS', ...VARIABLES_ASISTENTES_IA]);
 
 const SENTENCIA_SERVIDOR = 'SELECT @@port AS puerto, DATABASE() AS base, CURRENT_USER() AS cuenta';
 const SENTENCIA_TABLAS = "SELECT table_name AS tabla FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'";
