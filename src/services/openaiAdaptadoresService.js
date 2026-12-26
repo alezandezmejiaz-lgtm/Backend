@@ -6,17 +6,23 @@ export const URL_RESPONSES_INSTRUCCIONES_SEPARADAS_Y_STORE_FALSE = 'https://api.
 export const URL_TRANSCRIPCIONES = 'https://api.openai.com/v1/audio/transcriptions';
 export const URL_SECRETOS_EFIMEROS_REALTIME = 'https://api.openai.com/v1/realtime/client_secrets';
 export const URL_CLIENTE_REALTIME = 'wss://api.openai.com/v1/realtime';
-export const MODELO_TEXTO_PREDETERMINADO = 'gpt-6-luna';
-export const MODELO_TRANSCRIPCION_PREDETERMINADO = 'gpt-4o-mini-transcribe';
+export const MODELO_TEXTO_PREDETERMINADO = 'gpt-6.1-terra';
+export const MODELO_TRANSCRIPCION_PREDETERMINADO = 'gpt-transcribe';
 export const MODELO_VOZ_PREDETERMINADO = 'gpt-realtime-2.1-mini';
 export const MAXIMO_TOKENS_SALIDA = 300;
 export const MAXIMO_CARACTERES_RESPUESTA = 500;
 export const TEMPERATURA = 0.2;
 export const TIEMPO_MAXIMO_PREDETERMINADO_MS = 15000;
-export const MICRO_POR_TOKEN_ENTRADA_DECIMAS = 1;
-export const MICRO_POR_TOKEN_SALIDA_DECIMAS = 5;
-export const MICRO_POR_MILISEGUNDO_AUDIO_VEINTAVOS = 1;
 export const MICRO_POR_MILISEGUNDO_VOZ_TIEMPO_REAL_COTA_CONSERVADORA_USD_006_POR_MINUTO = 1;
+
+export const TARIFAS_MODELO = Object.freeze({
+  'gpt-6.1-terra': Object.freeze({ tipo: 'texto', entradaUsdPorMillon: 1.0, salidaUsdPorMillon: 5.0, entradaDecimasMicroPorToken: 10, salidaDecimasMicroPorToken: 50 }),
+  'gpt-6-luna': Object.freeze({ tipo: 'texto', entradaUsdPorMillon: 0.1, salidaUsdPorMillon: 0.5, entradaDecimasMicroPorToken: 1, salidaDecimasMicroPorToken: 5 }),
+  'gpt-5.6-luna': Object.freeze({ tipo: 'texto', entradaUsdPorMillon: 0.2, salidaUsdPorMillon: 1.2, entradaDecimasMicroPorToken: 2, salidaDecimasMicroPorToken: 12 }),
+  'gpt-4o-mini-transcribe': Object.freeze({ tipo: 'transcripcion', usdPorMinuto: 0.003, milesimasMicroPorMilisegundo: 50 }),
+  'gpt-transcribe': Object.freeze({ tipo: 'transcripcion', usdPorMinuto: 0.0045, milesimasMicroPorMilisegundo: 75 }),
+  'gpt-realtime-2.1-mini': Object.freeze({ tipo: 'voz', usdPorMinutoCota: 0.06, microPorMilisegundo: MICRO_POR_MILISEGUNDO_VOZ_TIEMPO_REAL_COTA_CONSERVADORA_USD_006_POR_MINUTO })
+});
 
 const MINIMO_SEGUNDOS_SECRETO = 10;
 const MAXIMO_SEGUNDOS_SECRETO = 7200;
@@ -41,22 +47,43 @@ const esEnteroNoNegativo = (valor) => Number.isSafeInteger(valor) && valor >= 0;
 
 export const microATextoUsd = (micro) => `${Math.floor(micro / 1000000)}.${String(micro % 1000000).padStart(6, '0')}`;
 
-export function costoTextoMicro({ tokensEntrada, tokensSalida }) {
-  return Math.ceil((tokensEntrada * MICRO_POR_TOKEN_ENTRADA_DECIMAS + tokensSalida * MICRO_POR_TOKEN_SALIDA_DECIMAS) / 10);
+function tarifaDe(modelo, tipo) {
+  const tarifa = typeof modelo === 'string' && Object.hasOwn(TARIFAS_MODELO, modelo) ? TARIFAS_MODELO[modelo] : undefined;
+  if (tarifa === undefined || tarifa.tipo !== tipo) throw new TypeError(`El modelo de OpenAI "${String(modelo).slice(0, 64)}" no tiene una tarifa congelada de tipo ${tipo}.`);
+  return tarifa;
 }
 
-export function costoTranscripcionMicro(duracionMs) {
-  return Math.ceil((duracionMs * MICRO_POR_MILISEGUNDO_AUDIO_VEINTAVOS) / 20);
+export function costoTextoMicro({ tokensEntrada, tokensSalida }, modelo = MODELO_TEXTO_PREDETERMINADO) {
+  const tarifa = tarifaDe(modelo, 'texto');
+  return Math.ceil((tokensEntrada * tarifa.entradaDecimasMicroPorToken + tokensSalida * tarifa.salidaDecimasMicroPorToken) / 10);
 }
 
-export function estimarCostoOpenAI(modalidad, tamano, { tiempoReal = false } = {}) {
-  if (!Number.isSafeInteger(tamano) || tamano < 0 || !Number.isSafeInteger(tamano * 10)) throw new TypeError('Tamano de estimacion no valido.');
-  let costo;
-  if (modalidad === 'texto') costo = costoTextoMicro({ tokensEntrada: 0, tokensSalida: tamano });
-  else if (modalidad === 'transcripcion') costo = tiempoReal === true ? tamano * MICRO_POR_MILISEGUNDO_VOZ_TIEMPO_REAL_COTA_CONSERVADORA_USD_006_POR_MINUTO : costoTranscripcionMicro(tamano);
-  else throw new TypeError('Modalidad de estimacion no valida.');
-  if (!Number.isSafeInteger(costo)) throw new TypeError('Estimacion fuera de rango.');
-  return costo;
+export function costoTranscripcionMicro(duracionMs, modelo = MODELO_TRANSCRIPCION_PREDETERMINADO) {
+  const tarifa = tarifaDe(modelo, 'transcripcion');
+  return Math.ceil((duracionMs * tarifa.milesimasMicroPorMilisegundo) / 1000);
+}
+
+export function crearEstimadorCostoOpenAI({ modeloTexto = MODELO_TEXTO_PREDETERMINADO, modeloTranscripcion = MODELO_TRANSCRIPCION_PREDETERMINADO, modeloVoz = MODELO_VOZ_PREDETERMINADO } = {}) {
+  const tarifaTexto = tarifaDe(modeloTexto, 'texto');
+  tarifaDe(modeloTranscripcion, 'transcripcion');
+  const tarifaVoz = tarifaDe(modeloVoz, 'voz');
+  return function estimarCostoOpenAI(modalidad, tamano, { tiempoReal = false } = {}) {
+    if (!Number.isSafeInteger(tamano) || tamano < 0 || !Number.isSafeInteger(tamano * 100)) throw new TypeError('Tamano de estimacion no valido.');
+    let costo;
+    if (modalidad === 'texto') costo = Math.ceil((tamano * tarifaTexto.salidaDecimasMicroPorToken) / 10);
+    else if (modalidad === 'transcripcion') costo = tiempoReal === true ? tamano * tarifaVoz.microPorMilisegundo : costoTranscripcionMicro(tamano, modeloTranscripcion);
+    else throw new TypeError('Modalidad de estimacion no valida.');
+    if (!Number.isSafeInteger(costo)) throw new TypeError('Estimacion fuera de rango.');
+    return costo;
+  };
+}
+
+export const estimarCostoOpenAI = crearEstimadorCostoOpenAI();
+
+const estimadoresPorAdaptadores = new WeakMap();
+
+export function estimadorDeAdaptadores(adaptadores) {
+  return adaptadores !== null && typeof adaptadores === 'object' ? estimadoresPorAdaptadores.get(adaptadores) : undefined;
 }
 
 function noConforme(uso) {
@@ -90,11 +117,11 @@ function textoDeRespuestas(cuerpo) {
   return partes.join('');
 }
 
-function usoDeTexto(usage) {
+function usoDeTexto(usage, modelo) {
   const entrada = usage?.input_tokens;
   const salida = usage?.output_tokens;
   if (!esEnteroNoNegativo(entrada) || !esEnteroNoNegativo(salida)) return undefined;
-  const costo = costoTextoMicro({ tokensEntrada: entrada, tokensSalida: salida });
+  const costo = costoTextoMicro({ tokensEntrada: entrada, tokensSalida: salida }, modelo);
   return { tokens: entrada + salida, tokens_entrada: entrada, tokens_salida: salida, costo_micro: costo, costo_usd: microATextoUsd(costo) };
 }
 
@@ -110,6 +137,7 @@ export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, 
   const modeloTexto = modeloDe(entorno.LICORERIA_OPENAI_MODELO_TEXTO, MODELO_TEXTO_PREDETERMINADO);
   const modeloTranscripcion = modeloDe(entorno.LICORERIA_OPENAI_MODELO_TRANSCRIPCION, MODELO_TRANSCRIPCION_PREDETERMINADO);
   const modeloVoz = modeloDe(entorno.LICORERIA_OPENAI_MODELO_VOZ, MODELO_VOZ_PREDETERMINADO);
+  const estimador = crearEstimadorCostoOpenAI({ modeloTexto, modeloTranscripcion, modeloVoz });
 
   async function llamar(url, { json, formulario }, signal) {
     if (typeof url !== 'string' || !url.startsWith(ORIGEN_OPENAI)) throw falla('proveedor_no_disponible');
@@ -151,7 +179,7 @@ export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, 
         store: false
       }
     }, signal);
-    const uso = usoDeTexto(cuerpo.usage);
+    const uso = usoDeTexto(cuerpo.usage, modeloTexto);
     if (cuerpo.status === 'incomplete') throw noConforme(uso);
     if (cuerpo.error !== undefined && cuerpo.error !== null) throw uso === undefined ? falla('respuesta_no_valida') : noConforme(uso);
     const texto = textoDeRespuestas(cuerpo);
@@ -170,7 +198,7 @@ export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, 
     formulario.append('file', new Blob([audio], { type: formato.tipo }), `audio.${formato.extension}`);
     const cuerpo = await llamar(URL_TRANSCRIPCIONES, { formulario }, signal);
     if (typeof cuerpo.text !== 'string') throw falla('respuesta_no_valida');
-    const costo = costoTranscripcionMicro(duracionMs);
+    const costo = costoTranscripcionMicro(duracionMs, modeloTranscripcion);
     return { texto: cuerpo.text.trim(), uso: { unidades: duracionMs, costo_micro: costo, costo_usd: microATextoUsd(costo) } };
   }
 
@@ -201,9 +229,11 @@ export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, 
     return { uso: { unidades: Math.min(transcurrido, sesion.duracionMaximaMs) } };
   }
 
-  return Object.freeze({
+  const adaptadores = Object.freeze({
     generador: Object.freeze({ generar }),
     transcriptor: Object.freeze({ transcribir }),
     proveedorVozTiempoReal: Object.freeze({ crearSesion, cerrar })
   });
+  estimadoresPorAdaptadores.set(adaptadores, estimador);
+  return adaptadores;
 }

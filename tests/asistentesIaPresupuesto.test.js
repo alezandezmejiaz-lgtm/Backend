@@ -56,9 +56,9 @@ function montar({ fetchImpl, entorno = ENTORNO, ahoraAdaptadores, libro = crearL
   return { libro, adaptadores, presupuesto, servicio, eventos };
 }
 
-test('estimarCostoOpenAI: texto a USD 0.50 por millón, transcripción a USD 0.003 por minuto y voz en tiempo real a la cota conservadora de USD 0.06 por minuto, en micro-dólares enteros', () => {
-  assert.deepEqual([estimarCostoOpenAI('texto', 1000), estimarCostoOpenAI('texto', 1), estimarCostoOpenAI('texto', 1000000)], [500, 1, 500000]);
-  assert.deepEqual([estimarCostoOpenAI('transcripcion', 60000), estimarCostoOpenAI('transcripcion', 1), estimarCostoOpenAI('transcripcion', 4000)], [3000, 1, 200]);
+test('estimarCostoOpenAI: texto a USD 5.00 por millón (salida de gpt-6.1-terra), transcripción a USD 0.0045 por minuto (gpt-transcribe) y voz en tiempo real a la cota conservadora de USD 0.06 por minuto, en micro-dólares enteros', () => {
+  assert.deepEqual([estimarCostoOpenAI('texto', 1000), estimarCostoOpenAI('texto', 1), estimarCostoOpenAI('texto', 1000000)], [5000, 5, 5000000]);
+  assert.deepEqual([estimarCostoOpenAI('transcripcion', 60000), estimarCostoOpenAI('transcripcion', 1), estimarCostoOpenAI('transcripcion', 4000)], [4500, 1, 300]);
   assert.deepEqual([estimarCostoOpenAI('transcripcion', 60000, { tiempoReal: true }), estimarCostoOpenAI('transcripcion', 120000, { tiempoReal: true })], [60000, 120000]);
   assert.equal(MICRO_POR_MILISEGUNDO_VOZ_TIEMPO_REAL_COTA_CONSERVADORA_USD_006_POR_MINUTO * 60000, 60000);
   for (const tokens of [1, 7, 999, 123457]) {
@@ -69,6 +69,15 @@ test('estimarCostoOpenAI: texto a USD 0.50 por millón, transcripción a USD 0.0
   assert.equal(estimarCostoOpenAI('transcripcion', 120000, { tiempoReal: true }) > estimarCostoOpenAI('transcripcion', 120000), true);
   for (const tamano of [-1, 1.5, NaN, '10', undefined, Number.MAX_SAFE_INTEGER + 1, Number.MAX_SAFE_INTEGER]) assert.throws(() => estimarCostoOpenAI('texto', tamano), TypeError, String(tamano));
   for (const modalidad of ['imagen', undefined, 'voz_grabada']) assert.throws(() => estimarCostoOpenAI(modalidad, 10), TypeError, String(modalidad));
+});
+
+test('opcionesPresupuestoIa entrega el estimador del modelo seleccionado en los adaptadores, no una tarifa fija', () => {
+  const fetchImpl = crearFetch(() => { throw new Error('sin red'); });
+  const terra = opcionesPresupuestoIa(crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl })).estimarCosto;
+  const luna = opcionesPresupuestoIa(crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TEXTO: 'gpt-6-luna', LICORERIA_OPENAI_MODELO_TRANSCRIPCION: 'gpt-4o-mini-transcribe' }, fetchImpl })).estimarCosto;
+  assert.deepEqual([terra('texto', 1000), luna('texto', 1000)], [5000, 500]);
+  assert.deepEqual([terra('transcripcion', 60000), luna('transcripcion', 60000)], [4500, 3000]);
+  assert.equal(fetchImpl.llamadas.length, 0);
 });
 
 test('opcionesPresupuestoIa solo entrega el estimador cuando existen los adaptadores: sin clave el presupuesto no queda configurado', async () => {
@@ -100,12 +109,12 @@ test('con clave el servicio reserva, genera y concilia el costo real de la consu
   assert.equal(m.libro.por('ia_liberacion').length, 0);
   assert.equal(reserva.detalle.modalidad, 'texto');
   assert.equal(reserva.detalle.micro > 0 && Number.isSafeInteger(reserva.detalle.micro), true);
-  assert.equal(consumo.detalle.micro, 75);
+  assert.equal(consumo.detalle.micro, 750);
   assert.equal(consumo.detalle.reservado_micro, reserva.detalle.micro);
   assert.equal(consumo.detalle.micro <= consumo.detalle.reservado_micro, true);
   assert.equal(consumo.detalle.id_reserva, reserva.detalle.id_reserva);
   const consumido = await m.presupuesto.consultarConsumo();
-  assert.deepEqual([consumido.consumido_usd, consumido.reservado_usd, consumido.estado], ['0.000075', '0.000000', 'normal']);
+  assert.deepEqual([consumido.consumido_usd, consumido.reservado_usd, consumido.estado], ['0.000750', '0.000000', 'normal']);
   assert.equal(JSON.stringify([respuesta, m.libro.filas, m.eventos, salidas]).includes(CLAVE), false);
 });
 
@@ -119,7 +128,7 @@ test('respuesta vacía o excesiva del proveedor: el consumo real existió, se co
     assert.equal(fetchImpl.llamadas.length, 1);
     assert.equal(m.libro.por('ia_reserva').length, 1);
     assert.equal(m.libro.por('ia_liberacion').length, 0);
-    assert.deepEqual(m.libro.por('ia_consumo').map((fila) => fila.detalle.micro), [600]);
+    assert.deepEqual(m.libro.por('ia_consumo').map((fila) => fila.detalle.micro), [6000]);
     assert.deepEqual(m.eventos.map(({ resultado, real }) => [resultado, real]), [['respuesta_no_conforme', 1200]]);
     assert.equal(JSON.stringify([m.libro.filas, m.eventos, salidas]).includes(CLAVE), false);
   }
@@ -200,7 +209,7 @@ test('presupuesto: con consumo ya en USD 4 la solicitud sigue y se registra la a
   assert.equal(JSON.stringify([enAlerta.libro.filas, bloqueado.libro.filas, vozBloqueada.libro.filas, salidas]).includes(CLAVE), false);
 });
 
-test('voz grabada y voz en tiempo real: la transcripción reserva USD 0.003 por minuto y la sesión en tiempo real la cota de USD 0.06 por minuto, ambas conciliadas con las unidades reales', async (t) => {
+test('voz grabada y voz en tiempo real: la transcripción reserva USD 0.0045 por minuto y la sesión en tiempo real la cota de USD 0.06 por minuto, ambas conciliadas con las unidades reales', async (t) => {
   const salidas = capturarSalidas(t);
   const fetchImpl = crearFetch((url) => (url.endsWith('/responses') ? respuestaTexto('El vino tinto cuesta 12.50.') : url.endsWith('/transcriptions') ? respuestaJson({ text: 'precio del vino tinto' }) : respuestaJson({ value: 'ek_efimero_ficticio_123' })));
   let instante = 0;
@@ -209,8 +218,8 @@ test('voz grabada y voz en tiempo real: la transcripción reserva USD 0.003 por 
   assert.equal(voz.origen, 'asistente_ia');
   const reservas = m.libro.por('ia_reserva');
   const consumos = m.libro.por('ia_consumo');
-  assert.deepEqual(reservas.slice(0, 2).map((fila) => [fila.detalle.modalidad, fila.detalle.micro]), [['transcripcion', 200], ['texto', reservas[1].detalle.micro]]);
-  assert.deepEqual(consumos.slice(0, 2).map((fila) => fila.detalle.micro), [200, 600]);
+  assert.deepEqual(reservas.slice(0, 2).map((fila) => [fila.detalle.modalidad, fila.detalle.micro]), [['transcripcion', 300], ['texto', reservas[1].detalle.micro]]);
+  assert.deepEqual(consumos.slice(0, 2).map((fila) => fila.detalle.micro), [300, 6000]);
   const abierta = await m.servicio.abrirSesionVoz(ACTOR, 'aac-001');
   const reservaVoz = m.libro.por('ia_reserva').at(-1);
   assert.deepEqual([reservaVoz.detalle.modalidad, reservaVoz.detalle.micro, reservaVoz.detalle.ttl_ms > 0], ['transcripcion', 120000, true]);

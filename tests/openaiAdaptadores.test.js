@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { ErrorAdministracion } from '../src/services/administracionService.js';
 import { crearAsistentesService } from '../src/services/asistentesService.js';
-import { MODELO_TEXTO_PREDETERMINADO, MODELO_TRANSCRIPCION_PREDETERMINADO, MODELO_VOZ_PREDETERMINADO, costoTextoMicro, costoTranscripcionMicro, crearAdaptadoresOpenAI, microATextoUsd } from '../src/services/openaiAdaptadoresService.js';
+import { MODELO_TEXTO_PREDETERMINADO, MODELO_TRANSCRIPCION_PREDETERMINADO, MODELO_VOZ_PREDETERMINADO, TARIFAS_MODELO, costoTextoMicro, costoTranscripcionMicro, crearAdaptadoresOpenAI, crearEstimadorCostoOpenAI, estimadorDeAdaptadores, microATextoUsd } from '../src/services/openaiAdaptadoresService.js';
 
 const CLAVE = 'sk-ficticia-NO-REAL-0123456789abcdef';
 const ENTORNO = Object.freeze({ LICORERIA_OPENAI_API_KEY: CLAVE });
@@ -72,7 +72,7 @@ test('texto: llama a /v1/responses con instrucciones, mensaje y contexto como da
   const { generador } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl });
   const salida = await generador.generar(entradaTexto());
   assert.equal(salida.texto, 'El vino tinto cuesta 12.50.');
-  assert.deepEqual(salida.uso, { tokens: 1200, tokens_entrada: 1000, tokens_salida: 200, costo_micro: 200, costo_usd: '0.000200' });
+  assert.deepEqual(salida.uso, { tokens: 1200, tokens_entrada: 1000, tokens_salida: 200, costo_micro: 2000, costo_usd: '0.002000' });
   assert.equal(fetchImpl.llamadas.length, 1);
   const { url, opciones } = fetchImpl.llamadas[0];
   assert.equal(url, 'https://api.openai.com/v1/responses');
@@ -82,7 +82,7 @@ test('texto: llama a /v1/responses con instrucciones, mensaje y contexto como da
   assert.equal(opciones.signal instanceof AbortSignal, true);
   const cuerpo = JSON.parse(opciones.body);
   assert.equal(cuerpo.model, MODELO_TEXTO_PREDETERMINADO);
-  assert.equal(cuerpo.model, 'gpt-6-luna');
+  assert.equal(cuerpo.model, 'gpt-6.1-terra');
   assert.equal(cuerpo.instructions, 'Eres el asistente de catálogo.');
   assert.equal(cuerpo.store, false);
   assert.equal(cuerpo.max_output_tokens <= 300, true);
@@ -99,24 +99,86 @@ test('texto: llama a /v1/responses con instrucciones, mensaje y contexto como da
 test('texto: acepta output_text directo, calcula el costo sin redondear a favor y omite uso si usage no es válido', async () => {
   const { generador } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch((_, __, n) => (n === 1 ? respuestaJson({ output_text: 'Hola', usage: { input_tokens: 1, output_tokens: 1 } }) : respuestaJson({ output_text: 'Hola', usage: { input_tokens: -1, output_tokens: 'x' } }))) });
   const primera = await generador.generar(entradaTexto());
-  assert.equal(primera.uso.costo_micro, 1);
-  assert.equal(primera.uso.costo_usd, '0.000001');
+  assert.equal(primera.uso.costo_micro, 6);
+  assert.equal(primera.uso.costo_usd, '0.000006');
   const segunda = await generador.generar(entradaTexto());
   assert.deepEqual(segunda, { texto: 'Hola' });
-  assert.equal(costoTextoMicro({ tokensEntrada: 1000000, tokensSalida: 1000000 }), 600000);
-  assert.equal(microATextoUsd(600000), '0.600000');
-  assert.equal(costoTranscripcionMicro(60000), 3000);
+  assert.equal(costoTextoMicro({ tokensEntrada: 1000000, tokensSalida: 1000000 }), 6000000);
+  assert.equal(microATextoUsd(6000000), '6.000000');
+  assert.equal(costoTranscripcionMicro(60000), 4500);
+});
+
+test('tarifas congeladas por modelo: texto en USD por millón de tokens y transcripción en USD por minuto', () => {
+  const texto = (modelo) => [TARIFAS_MODELO[modelo].entradaUsdPorMillon, TARIFAS_MODELO[modelo].salidaUsdPorMillon];
+  assert.deepEqual(texto('gpt-6.1-terra'), [1.0, 5.0]);
+  assert.deepEqual(texto('gpt-6-luna'), [0.1, 0.5]);
+  assert.deepEqual(texto('gpt-5.6-luna'), [0.2, 1.2]);
+  assert.equal(TARIFAS_MODELO['gpt-4o-mini-transcribe'].usdPorMinuto, 0.003);
+  assert.equal(TARIFAS_MODELO['gpt-transcribe'].usdPorMinuto, 0.0045);
+  assert.equal(TARIFAS_MODELO['gpt-realtime-2.1-mini'].usdPorMinutoCota, 0.06);
+  assert.equal(Object.isFrozen(TARIFAS_MODELO), true);
+  assert.equal(Object.isFrozen(TARIFAS_MODELO['gpt-6.1-terra']), true);
+  const millon = { tokensEntrada: 1000000, tokensSalida: 1000000 };
+  assert.deepEqual(['gpt-6.1-terra', 'gpt-6-luna', 'gpt-5.6-luna'].map((modelo) => costoTextoMicro(millon, modelo)), [6000000, 600000, 1400000]);
+  assert.deepEqual(['gpt-4o-mini-transcribe', 'gpt-transcribe'].map((modelo) => costoTranscripcionMicro(60000, modelo)), [3000, 4500]);
+  assert.equal(costoTextoMicro({ tokensEntrada: 0, tokensSalida: 1 }, 'gpt-6.1-terra'), 5);
+  assert.equal(costoTextoMicro({ tokensEntrada: 1, tokensSalida: 0 }, 'gpt-6.1-terra'), 1);
+});
+
+test('modelo desconocido o de otro tipo: costo y estimador lo rechazan en lugar de asumir una tarifa', () => {
+  for (const modelo of ['modelo-x', null, 'constructor', '__proto__', 'gpt-transcribe', 'gpt-realtime-2.1-mini']) {
+    assert.throws(() => costoTextoMicro({ tokensEntrada: 1, tokensSalida: 1 }, modelo), TypeError, String(modelo));
+  }
+  for (const modelo of ['modelo-x', 'gpt-6.1-terra', 'toString']) assert.throws(() => costoTranscripcionMicro(1000, modelo), TypeError, modelo);
+  assert.throws(() => crearEstimadorCostoOpenAI({ modeloTexto: 'modelo-x' }), TypeError);
+  assert.throws(() => crearEstimadorCostoOpenAI({ modeloTranscripcion: 'gpt-6.1-terra' }), TypeError);
+  assert.throws(() => crearEstimadorCostoOpenAI({ modeloVoz: 'gpt-transcribe' }), TypeError);
+});
+
+test('crearAdaptadoresOpenAI rechaza un modelo configurado sin tarifa, con un error claro que no incluye la clave y sin llamar a la red', () => {
+  const fetchImpl = crearFetch(() => { throw new Error('sin red'); });
+  for (const variable of ['LICORERIA_OPENAI_MODELO_TEXTO', 'LICORERIA_OPENAI_MODELO_TRANSCRIPCION', 'LICORERIA_OPENAI_MODELO_VOZ']) {
+    assert.throws(() => crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, [variable]: 'modelo-sin-tarifa' }, fetchImpl }), (error) => error instanceof TypeError && error.message.includes('modelo-sin-tarifa') && !volcado(error).includes(CLAVE), variable);
+  }
+  assert.equal(crearAdaptadoresOpenAI({ entorno: { LICORERIA_OPENAI_MODELO_TEXTO: 'modelo-sin-tarifa' }, fetchImpl }), undefined);
+  assert.equal(fetchImpl.llamadas.length, 0);
+});
+
+test('el estimador de los adaptadores usa la tarifa de salida del modelo seleccionado: con terra 5 micro-USD por token', () => {
+  const terra = estimadorDeAdaptadores(crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch(() => respuestaJson({})) }));
+  assert.equal(typeof terra, 'function');
+  assert.deepEqual([terra('texto', 1), terra('texto', 1000), terra('texto', 1000000)], [5, 5000, 5000000]);
+  assert.deepEqual([terra('transcripcion', 60000), terra('transcripcion', 1), terra('transcripcion', 4000)], [4500, 1, 300]);
+  assert.deepEqual([terra('transcripcion', 60000, { tiempoReal: true }), terra('transcripcion', 120000, { tiempoReal: true })], [60000, 120000]);
+  const luna = estimadorDeAdaptadores(crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TEXTO: 'gpt-6-luna', LICORERIA_OPENAI_MODELO_TRANSCRIPCION: 'gpt-4o-mini-transcribe' }, fetchImpl: crearFetch(() => respuestaJson({})) }));
+  assert.deepEqual([luna('texto', 1000), luna('texto', 1000000), luna('transcripcion', 60000)], [500, 500000, 3000]);
+  const cinco = estimadorDeAdaptadores(crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TEXTO: 'gpt-5.6-luna' }, fetchImpl: crearFetch(() => respuestaJson({})) }));
+  assert.equal(cinco('texto', 1000000), 1200000);
+  assert.equal(estimadorDeAdaptadores(undefined), undefined);
+  assert.equal(estimadorDeAdaptadores({}), undefined);
+});
+
+test('costo real con el modelo seleccionado: gpt-6-luna configurado por variable usa su propia tarifa', async () => {
+  const fetchImpl = crearFetch(() => respuestaTexto('ok', { input_tokens: 1000000, output_tokens: 1000000 }));
+  const { generador } = crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TEXTO: 'gpt-6-luna' }, fetchImpl });
+  const salida = await generador.generar(entradaTexto());
+  assert.equal(JSON.parse(fetchImpl.llamadas[0].opciones.body).model, 'gpt-6-luna');
+  assert.deepEqual([salida.uso.costo_micro, salida.uso.costo_usd], [600000, '0.600000']);
+  const terra = crearFetch(() => respuestaTexto('ok', { input_tokens: 1000000, output_tokens: 1000000 }));
+  const conTerra = await crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: terra }).generador.generar(entradaTexto());
+  assert.deepEqual([conTerra.uso.costo_micro, conTerra.uso.costo_usd], [6000000, '6.000000']);
 });
 
 test('texto: los modelos se toman de las variables de entorno y un valor inválido vuelve al predeterminado', async () => {
   const fetchImpl = crearFetch(() => respuestaTexto('ok'));
-  const { generador } = crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TEXTO: 'modelo-texto-x' }, fetchImpl });
+  const { generador } = crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TEXTO: 'gpt-5.6-luna' }, fetchImpl });
   await generador.generar(entradaTexto());
-  assert.equal(JSON.parse(fetchImpl.llamadas[0].opciones.body).model, 'modelo-texto-x');
+  assert.equal(JSON.parse(fetchImpl.llamadas[0].opciones.body).model, 'gpt-5.6-luna');
   const otro = crearFetch(() => respuestaTexto('ok'));
   await crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TEXTO: 'mal modelo/../x' }, fetchImpl: otro }).generador.generar(entradaTexto());
-  assert.equal(JSON.parse(otro.llamadas[0].opciones.body).model, 'gpt-6-luna');
-  assert.equal(MODELO_TRANSCRIPCION_PREDETERMINADO, 'gpt-4o-mini-transcribe');
+  assert.equal(JSON.parse(otro.llamadas[0].opciones.body).model, 'gpt-6.1-terra');
+  assert.equal(MODELO_TEXTO_PREDETERMINADO, 'gpt-6.1-terra');
+  assert.equal(MODELO_TRANSCRIPCION_PREDETERMINADO, 'gpt-transcribe');
   assert.equal(MODELO_VOZ_PREDETERMINADO, 'gpt-realtime-2.1-mini');
 });
 
@@ -195,25 +257,26 @@ test('transcripción: multipart con modelo, idioma, formato y archivo, costo por
   const fetchImpl = crearFetch(() => respuestaJson({ text: '  precio del vino tinto  ' }));
   const { transcriptor } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl });
   const salida = await transcriptor.transcribir({ audio: WEBM, duracionMs: 60000 });
-  assert.deepEqual(salida, { texto: 'precio del vino tinto', uso: { unidades: 60000, costo_micro: 3000, costo_usd: '0.003000' } });
+  assert.deepEqual(salida, { texto: 'precio del vino tinto', uso: { unidades: 60000, costo_micro: 4500, costo_usd: '0.004500' } });
   const { url, opciones } = fetchImpl.llamadas[0];
   assert.equal(url, 'https://api.openai.com/v1/audio/transcriptions');
   assert.equal(opciones.method, 'POST');
   assert.equal(opciones.headers.Authorization, `Bearer ${CLAVE}`);
   assert.equal('Content-Type' in opciones.headers, false);
   assert.equal(opciones.body instanceof FormData, true);
-  assert.equal(opciones.body.get('model'), 'gpt-4o-mini-transcribe');
+  assert.equal(opciones.body.get('model'), 'gpt-transcribe');
   assert.equal(opciones.body.get('language'), 'es');
   assert.equal(opciones.body.get('response_format'), 'json');
   const archivo = opciones.body.get('file');
   assert.equal(archivo.type, 'audio/webm');
   assert.equal(archivo.name, 'audio.webm');
   assert.equal(archivo.size, WEBM.length);
-  assert.equal((await transcriptor.transcribir({ audio: WEBM, duracionMs: 30000 })).uso.costo_micro, 1500);
+  assert.equal((await transcriptor.transcribir({ audio: WEBM, duracionMs: 30000 })).uso.costo_micro, 2250);
   assert.equal((await transcriptor.transcribir({ audio: WEBM, duracionMs: 1 })).uso.costo_micro, 1);
-  const propio = crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TRANSCRIPCION: 'transcribe-x' }, fetchImpl });
-  await propio.transcriptor.transcribir({ audio: WEBM, duracionMs: 1000 });
-  assert.equal(fetchImpl.llamadas.at(-1).opciones.body.get('model'), 'transcribe-x');
+  const propio = crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TRANSCRIPCION: 'gpt-4o-mini-transcribe' }, fetchImpl });
+  const propia = await propio.transcriptor.transcribir({ audio: WEBM, duracionMs: 60000 });
+  assert.equal(fetchImpl.llamadas.at(-1).opciones.body.get('model'), 'gpt-4o-mini-transcribe');
+  assert.deepEqual(propia.uso, { unidades: 60000, costo_micro: 3000, costo_usd: '0.003000' });
 });
 
 test('transcripción: entradas inválidas, formato desconocido y respuesta sin texto se rechazan', async () => {
