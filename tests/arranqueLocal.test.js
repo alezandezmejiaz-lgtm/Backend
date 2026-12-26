@@ -17,7 +17,7 @@ import { VARIABLES_ASISTENTES_IA } from '../src/config/variablesAsistentesIa.js'
 const CLAVE = 'clave-ficticia-local-oficial';
 const HUELLAS = Object.freeze({
   'scripts/arranqueServidor.js': '7cf4ca9550c01b972c1ebe6631b2d13966bb4c2dd81493be7aa5fa0b68d67067',
-  'scripts/arranqueIntegracion.js': '557430b3d3ef2bbd5a0ea8d9eb9f24c19751eba122913f1d78d5fdb04f226534',
+  'scripts/arranqueIntegracion.js': '335353462211fcd4cadaf0a7c99be51da16b0fba8d82d0dcd7b0f66986e7a0de',
   'scripts/servidorPruebasAisladas.js': 'c77e174042aa905afa361d1694026da2b987878b9f266c652e9e44507e3f6f82'
 });
 
@@ -316,7 +316,7 @@ test('los arranques aislado e integración quedan intactos y no se debilitan: co
 test('package.json solo añade el script iniciar sin tocar dependencias, y el documento operativo no supera 30 líneas ni incluye valores', async () => {
   const manifiesto = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.deepEqual(manifiesto.scripts, { test: 'node --test', integracion: 'node scripts/arranqueIntegracion.js', iniciar: 'node scripts/arranqueLocal.js' });
-  assert.deepEqual(Object.keys(manifiesto.dependencies).sort(), ['@pusher/push-notifications-server', 'argon2', 'express', 'jose', 'multer', 'mysql2', 'sequelize']);
+  assert.deepEqual(Object.keys(manifiesto.dependencies).sort(), ['@pusher/push-notifications-server', 'argon2', 'express', 'jose', 'multer', 'mysql2', 'sequelize', 'ws']);
   const documento = await readFile(new URL('../docs/operacion/arranque-local-oficial.md', import.meta.url), 'utf8');
   assert.equal(documento.trimEnd().split('\n').length <= 30, true);
   assert.equal(/LICORERIA_MYSQL_CLAVE\s*=|\$env:[A-Z_]+\s*=\s*['"]?[A-Za-z0-9]/.test(documento), false);

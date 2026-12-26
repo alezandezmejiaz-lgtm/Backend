@@ -37,7 +37,8 @@
     "jose": "6.2.19",
     "multer": "2.5.0",
     "mysql2": "3.27.0",
-    "sequelize": "6.37.8"
+    "sequelize": "6.37.8",
+    "ws": "^8.23.4"
   },
   "overrides": {
     "sequelize": {

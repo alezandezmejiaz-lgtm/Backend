@@ -102,7 +102,9 @@ import { registrarRutasCobertura } from '../routes/coberturaRoutes.js';
 import { crearCodigoRestablecimiento } from '../utils/codigoRestablecimiento.js';
 
 // TSK-112 (RNF-080): resolvedor del origen real del cliente y lectura de su configuracion.
-import { crearResolvedorOrigen, leerConfiguracionOrigen } from '../utils/origenCliente.js';
+import { crearResolvedorOrigen } from '../utils/origenCliente.js';
+import { leerConfiguracionProxy } from './origenProxy.js';
+import { declararReintentoPorVolumen, exigirReintentoEnAutenticacion } from '../middlewares/reintentoLimite.js';
 
 // TSK-116-C1: segmento de ruta que es un entero (con signo opcional), es decir, un identificador de cuenta, pedido o producto.
 const SEGMENTO_NUMERICO = /^[+-]?\d+$/;
@@ -142,7 +144,7 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, asistentes, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, restablecimiento: opcionesRestablecimiento, ventas: opcionesVentas, presupuestoAsistentes, push, soporte: opcionesSoporte, origenesCors = ORIGENES_CORS_PREDETERMINADOS, entorno = process.env }) {
   if (!Array.isArray(origenesCors) || origenesCors.length < 1 || !origenesCors.every((origen) => typeof origen === 'string' && FORMATO_ORIGEN_CORS.test(origen))) throw new TypeError('Los origenes CORS deben ser una lista de origenes explicitos sin comodines.');
   // TSK-112: falla cerrada; sin CONFIAR_CLOUDFLARE='true' el origen es siempre la conexion directa y las cabeceras no se leen.
-  const resolverOrigen = crearResolvedorOrigen(leerConfiguracionOrigen(entorno));
+  const resolverOrigen = crearResolvedorOrigen(leerConfiguracionProxy(entorno));
   // TSK-114: falla cerrada; sin REVOCACION_CLAVE valida no se compone la aplicacion. La clave solo vive en el calculador de huellas.
   const calcularHuella = crearCalculadorHuella(leerClaveRevocacion(entorno));
   // TSK-114-C1: claves de firma JWT estables y opcionales (JWT_CLAVE_USUARIO y JWT_CLAVE_ADMIN); presentes pero invalidas, repetidas o iguales a REVOCACION_CLAVE hacen fallar la composicion con un mensaje fijo.
@@ -280,9 +282,12 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     // Registra metodo, ruta y estado, sin parametros de consulta ni cabeceras; TSK-116-C1: los segmentos numericos de la ruta (identificadores) se registran como ':id'.
     res.on('finish', () => console.log(`${req.method} ${rutaParaRegistro(req.path)} -> ${res.statusCode}`));
     // Rechaza el exceso de solicitudes.
-    if (limitador.registrarVolumen(resolverOrigen(req)) !== 'admitido') return res.status(429).json({ error: req.path.startsWith('/api/usuarios/') ? 'demasiados_intentos' : 'demasiadas_solicitudes' });
+    if (limitador.registrarVolumen(resolverOrigen(req)) !== 'admitido') {
+      declararReintentoPorVolumen(res);
+      return res.status(429).json({ error: req.path.startsWith('/api/usuarios/') ? 'demasiados_intentos' : 'demasiadas_solicitudes' });
+    }
     // Continua.
-    return next();
+    return exigirReintentoEnAutenticacion(req, res, next);
   });
   // CORS solo para el origen de la aplicacion Android y solo en el catalogo publico.
   app.use(['/api/demo', '/imagenes'], (req, res, next) => {
