@@ -16,6 +16,9 @@ export function registrarRutasAdministracion({ app, express, controlador }) {
   app.post('/api/admin/productos', controlador.exigirAdministrador, conImagen, controlador.crearProducto);
   // Activa o desactiva un producto; exige sesion de Administrador antes de leer el cuerpo (RF-127).
   app.patch('/api/admin/productos/:id', controlador.exigirAdministrador, corto, controlador.cambiarEstadoProducto);
+  app.put('/api/admin/productos/:id', controlador.exigirAdministrador, conImagen, controlador.editarProducto);
+  app.delete('/api/admin/productos/:id', controlador.exigirAdministrador, controlador.eliminarProducto);
+  app.get('/api/admin/productos/:id/historial-precios', controlador.exigirAdministrador, controlador.historialPrecios);
   // TSK-116: verificacion de edad presencial; solo se registra si el controlador la ofrece, exige el permiso edad.verificar y no lee cuerpo.
   if (typeof controlador.verificarEdadCuenta === 'function') app.post('/api/admin/cuentas/:id/verificacion-edad', controlador.exigirVerificadorEdad, controlador.verificarEdadCuenta);
   // TSK-118 (OP7): emision del codigo de restablecimiento; solo se registra si el controlador la ofrece, autoriza con el permiso reservado ANTES de leer el cuerpo y luego lee un cuerpo pequeno.
