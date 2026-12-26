@@ -89,6 +89,7 @@ import { crearCatalogoPublicoRepository } from '../src/repositories/catalogoPubl
 import { crearCatalogoPublicoService } from '../src/services/catalogoPublicoService.js';
 import { crearAsistentesService, crearProveedoresDeContexto, crearRegistroDeEventos } from '../src/services/asistentesService.js';
 import { crearPedidoConsultaService } from '../src/services/pedidoConsultaService.js';
+import { crearAdaptadoresOpenAI } from '../src/services/openaiAdaptadoresService.js';
 import { crearAlmacenDesdeEntorno } from '../src/services/comprobanteAlmacenService.js';
 // TSK-091: repositorio de solo consulta de pedidos (E2, E3, E6 y E7).
 import { crearPedidoConsultaRepository } from '../src/repositories/pedidoConsultaRepository.js';
@@ -427,6 +428,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
   const almacenComprobantes = crearAlmacenDesdeEntorno(entorno);
   const catalogoPublicoServicio = crearCatalogoPublicoService({ catalogoService: baseCatalogoService, repositorio: crearCatalogoPublicoRepository({ sequelize }) });
   const push = crearPushBeamsDesdeEntorno(entorno);
+  const adaptadoresIa = crearAdaptadoresOpenAI({ entorno });
   const presupuestoAsistentesRepository = crearPresupuestoAsistentesRepository({ sequelize });
   const presupuestoAsistentes = crearPresupuestoAsistentesService({ repositorio: presupuestoAsistentesRepository, enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
     crearBarridoPeriodico({ presupuesto: presupuestoAsistentes }).iniciar();
@@ -437,7 +439,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     // Catalogo publico con existencias.
     catalogoService,
     catalogoPublico: catalogoPublicoServicio,
-    asistentes: crearAsistentesService({ proveedores: crearProveedoresDeContexto({ catalogoPublico: catalogoPublicoServicio, pedidoConsulta: crearPedidoConsultaService({ repositorio: pedidoConsultaRepository }) }), registrarEvento: crearRegistroDeEventos({ enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) }), presupuesto: presupuestoAsistentes, limitePorUsuario: crearLimitePorUsuario({ repositorio: presupuestoAsistentesRepository }) }),
+    asistentes: crearAsistentesService({ proveedores: crearProveedoresDeContexto({ catalogoPublico: catalogoPublicoServicio, pedidoConsulta: crearPedidoConsultaService({ repositorio: pedidoConsultaRepository }) }), registrarEvento: crearRegistroDeEventos({ enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) }), presupuesto: presupuestoAsistentes, limitePorUsuario: crearLimitePorUsuario({ repositorio: presupuestoAsistentesRepository }), ...(adaptadoresIa ?? {}) }),
     presupuestoAsistentes,
     push,
     // Transaccion gestionada de Sequelize.

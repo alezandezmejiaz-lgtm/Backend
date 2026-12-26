@@ -15,7 +15,7 @@ import { abrirServidorLocal } from './dobles/servidorLocal.js';
 
 const CLAVE = 'clave-ficticia-local-oficial';
 const HUELLAS = Object.freeze({
-  'scripts/arranqueServidor.js': '857cebf276155be1e206dc373728db123c8c83375c824f3c01ac866e1cbfa196',
+  'scripts/arranqueServidor.js': '90667996dd45d39e73fd401cc0b67047287ac2255d428aff7b6cd41b07228f59',
   'scripts/arranqueIntegracion.js': 'f230c469718b031c8a095700bac274469d1dbec0f59cb8b82a561fcf535ad7c1',
   'scripts/servidorPruebasAisladas.js': 'c77e174042aa905afa361d1694026da2b987878b9f266c652e9e44507e3f6f82'
 });
