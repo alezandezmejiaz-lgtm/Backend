@@ -65,11 +65,12 @@ function leerConsulta(consulta) {
   return { estado, rol, q, pagina: pagina === undefined ? 1 : Number(pagina), limite: limite === undefined ? 20 : Number(limite) };
 }
 
-export function crearCuentasAdminService({ repositorio, autorizarPermisos, identidadRepository, verificarContrasena, generarHash, enTransaccion, crearAuditoria, limitadorReautenticacion, ahora = () => new Date(), esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms)) } = {}) {
+export function crearCuentasAdminService({ repositorio, autorizarPermisos, identidadRepository, verificarContrasena, generarHash, enTransaccion, crearAuditoria, limitadorReautenticacion, desvincularPush, ahora = () => new Date(), esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms)) } = {}) {
   const completo = OPERACIONES_REPOSITORIO.every((nombre) => typeof repositorio?.[nombre] === 'function')
     && typeof identidadRepository?.buscarHashPorId === 'function'
     && [autorizarPermisos, verificarContrasena, generarHash, enTransaccion, crearAuditoria, ahora, esperar].every((operacion) => typeof operacion === 'function')
-    && typeof limitadorReautenticacion?.reservar === 'function';
+    && typeof limitadorReautenticacion?.reservar === 'function'
+    && (desvincularPush === undefined || typeof desvincularPush === 'function');
   if (!completo) throw new TypeError('Dependencias de cuentas administrativas incompletas.');
 
   async function transaccionar(trabajo) {
@@ -254,7 +255,7 @@ export function crearCuentasAdminService({ repositorio, autorizarPermisos, ident
         throw new ErrorAdministracion(403, 'reautenticacion_invalida');
       }
     }
-    return transaccionar(async (t) => {
+    const resultado = await transaccionar(async (t) => {
       const administradores = await repositorio.bloquearAdministradoresActivos(t);
       const objetivo = await repositorio.leerCuentaBloqueada(idUsuario, t);
       if (objetivo === null) throw noEncontrado();
@@ -270,8 +271,17 @@ export function crearCuentasAdminService({ repositorio, autorizarPermisos, ident
       const fecha = ahora();
       await repositorio.cambiarEstado({ idUsuario: objetivo.id_usuario, estado: cuerpo.estado, fecha }, t);
       await auditoria(actor, cuerpo.estado === 'activo' ? 'activar_cuenta' : 'desactivar_cuenta', 'usuarios', objetivo.id_usuario, { resultado: 'exito', estado_anterior: objetivo.estado, estado_nuevo: cuerpo.estado }, fecha, t);
-      return { id_usuario: objetivo.id_usuario, estado: cuerpo.estado, cambio: true };
+      return { id_usuario: objetivo.id_usuario, estado: cuerpo.estado, cambio: true, rol: objetivo.rol };
     });
+    const { rol, ...respuesta } = resultado;
+    if (rol !== undefined && respuesta.cambio === true && respuesta.estado !== 'activo' && desvincularPush !== undefined) {
+      try {
+        await desvincularPush({ rol, idUsuario: respuesta.id_usuario });
+      } catch {
+        return respuesta;
+      }
+    }
+    return respuesta;
   }
 
   return Object.freeze({ listarCuentas, detalleCuenta, crearCuentaAdministrativa, asignarRol, consultarPermisosRol, modificarPermiso, cambiarEstadoCuenta });

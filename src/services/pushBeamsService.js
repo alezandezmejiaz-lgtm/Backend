@@ -56,6 +56,7 @@ export function crearPushBeams({ instanceId, secretKey, crearCliente = (opciones
       configurado: false,
       generarToken: () => { throw noConfigurado(); },
       notificar: async () => {},
+      desvincularUsuario: async () => {},
       estadisticas: () => ({ ...conteo })
     });
   }
@@ -96,7 +97,20 @@ export function crearPushBeams({ instanceId, secretKey, crearCliente = (opciones
     }
   }
 
-  return Object.freeze({ configurado: true, generarToken, notificar, estadisticas: () => ({ ...conteo }) });
+  async function desvincularUsuario({ rol, idUsuario } = {}) {
+    let temporizador;
+    try {
+      const beamsId = calcularBeamsId({ claveSecreta: secretKey, rol, idUsuario });
+      const expiracion = new Promise((_, rechazar) => { temporizador = setTimeout(() => rechazar(TIEMPO_AGOTADO), tiempoMaximoMs); });
+      await Promise.race([Promise.resolve().then(() => cliente.deleteUser(beamsId)), expiracion]);
+    } catch (error) {
+      contar(error === TIEMPO_AGOTADO ? 'tiempo_agotado' : 'fallidos');
+    } finally {
+      clearTimeout(temporizador);
+    }
+  }
+
+  return Object.freeze({ configurado: true, generarToken, notificar, desvincularUsuario, estadisticas: () => ({ ...conteo }) });
 }
 
 export function crearPushBeamsDesdeEntorno(entorno = process.env, opciones = {}) {

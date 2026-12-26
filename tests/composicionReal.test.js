@@ -48,9 +48,10 @@ test('el arranque real construye con los modelos Sequelize los repositorios de e
   try {
     const { repositorios } = await construirOpcionesComposicion({ sequelize, entorno: {} });
     const sinPush = await construirOpcionesComposicion({ sequelize, entorno: {} });
-    assert.deepEqual([sinPush.push.configurado, sinPush.pedidos.notificarPush, sinPush.pedidosAdmin.notificarPush, funciones(sinPush.push, ['generarToken', 'notificar'])], [false, undefined, undefined, true]);
+    assert.deepEqual([sinPush.push.configurado, sinPush.pedidos.notificarPush, sinPush.pedidosAdmin.notificarPush, funciones(sinPush.push, ['generarToken', 'notificar', 'desvincularUsuario'])], [false, undefined, undefined, true]);
     const conPush = await construirOpcionesComposicion({ sequelize, entorno: { PUSHER_BEAMS_INSTANCE_ID: '11111111-2222-3333-4444-555555555555', PUSHER_BEAMS_SECRET_KEY: 'clave-ficticia-de-prueba' } });
     assert.deepEqual([conPush.push.configurado, typeof conPush.pedidos.notificarPush, typeof conPush.pedidosAdmin.notificarPush], [true, 'function', 'function']);
+  assert.equal(typeof conPush.push.desvincularUsuario, 'function');
     assert.equal(funciones(repositorios.edad, ['buscarUsuarioDestino', 'existeVerificacionPresencial']), true);
     assert.equal(funciones(repositorios.restablecimiento, ['leerCuentaParaRestablecer', 'leerUltimaEmision', 'actualizarPasswordHash']), true);
     assert.equal(funciones(repositorios.identidades, ['buscarIdentidadPorId', 'buscarHashPorId']), true);

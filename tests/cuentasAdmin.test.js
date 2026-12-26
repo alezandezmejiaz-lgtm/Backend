@@ -437,10 +437,10 @@ test('las rutas con identificadores se registran sin el id numérico', async (t)
   assert.equal(registros.some((linea) => /\/cuentas\/[34]\b/.test(linea)), false);
 });
 
-function montarServicio({ cuentas, fallos = {}, auditorias = [], permisosAsignados = CODIGOS, verificarContrasena = async () => true, hashAdministrador = 'hash', maximoFallos = 50 } = {}) {
+function montarServicio({ cuentas, fallos = {}, auditorias = [], permisosAsignados = CODIGOS, verificarContrasena = async () => true, hashAdministrador = 'hash', maximoFallos = 50, desvincularPush } = {}) {
   const permisos = catalogoPermisos(CODIGOS);
   const almacen = crearAlmacenCuentasAdmin({ cuentas, permisos, rolPermisos: permisos.map((p) => ({ id_rol: '1', id_permiso: p.id_permiso })), auditorias, fallos });
-  const servicio = crearCuentasAdminService({ repositorio: almacen.repositorio, autorizarPermisos: async () => permisosAsignados, identidadRepository: { buscarHashPorId: async () => hashAdministrador }, verificarContrasena, generarHash: async () => HASH_FORMA, enTransaccion: almacen.enTransaccion, crearAuditoria: almacen.crearAuditoria, limitadorReautenticacion: crearLimitadorIntentos({ ahora: () => 0, ventanaFallosMs: 1000, maximoFallosPorOrigen: maximoFallos, maximoFallosPorCuentaYOrigen: maximoFallos, ventanaVolumenMs: 1000, maximoVolumenPorOrigen: 50, maximoClaves: 100, maximoTrabajos: 4, maximoUnidadesClave: 400 }), esperar: async () => {} });
+  const servicio = crearCuentasAdminService({ repositorio: almacen.repositorio, autorizarPermisos: async () => permisosAsignados, identidadRepository: { buscarHashPorId: async () => hashAdministrador }, verificarContrasena, generarHash: async () => HASH_FORMA, enTransaccion: almacen.enTransaccion, crearAuditoria: almacen.crearAuditoria, limitadorReautenticacion: crearLimitadorIntentos({ ahora: () => 0, ventanaFallosMs: 1000, maximoFallosPorOrigen: maximoFallos, maximoFallosPorCuentaYOrigen: maximoFallos, ventanaVolumenMs: 1000, maximoVolumenPorOrigen: 50, maximoClaves: 100, maximoTrabajos: 4, maximoUnidadesClave: 400 }), ...(desvincularPush === undefined ? {} : { desvincularPush }), esperar: async () => {} });
   return { servicio, almacen, auditorias };
 }
 
@@ -666,4 +666,14 @@ test('reautenticación: un fallo de lectura del hash del Administrador responde 
   for (let n = 0; n < 3; n += 1) await assert.rejects(servicio.asignarRol(actor('1'), '2', { rol: 'Usuario', contrasena_actual: 'x' }), { estado: 503, codigo: 'no_disponible' });
   estado.falla = false;
   assert.equal((await servicio.asignarRol(actor('1'), '2', { rol: 'Usuario', contrasena_actual: 'x' })).cambio, true);
+});
+
+test('el servicio solo pide desvincular el dispositivo al desactivar una cuenta con cambio real y exige que el puerto sea una función', async () => {
+  const llamadas = [];
+  const { servicio } = montarServicio({ cuentas: dosAdministradores(), desvincularPush: async (datos) => { llamadas.push(datos); } });
+  assert.equal((await servicio.cambiarEstadoCuenta(actor('1'), '2', { estado: 'inactivo', contrasena_actual: 'x' })).cambio, true);
+  assert.equal((await servicio.cambiarEstadoCuenta(actor('1'), '2', { estado: 'inactivo', contrasena_actual: 'x' })).cambio, false);
+  assert.equal((await servicio.cambiarEstadoCuenta(actor('1'), '2', { estado: 'activo', contrasena_actual: 'x' })).cambio, true);
+  assert.deepEqual(llamadas, [{ rol: 'Administrador', idUsuario: '2' }]);
+  assert.throws(() => montarServicio({ cuentas: dosAdministradores(), desvincularPush: 'no' }), { name: 'TypeError', message: 'Dependencias de cuentas administrativas incompletas.' });
 });
