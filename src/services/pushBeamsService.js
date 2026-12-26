@@ -13,9 +13,10 @@ const FORMATO_INSTANCIA = /^[A-Za-z0-9-]{1,100}$/;
 const FORMATO_CODIGO = /^[A-Za-z0-9_-]{1,40}$/;
 const MAXIMO_DESTINATARIOS = 100;
 const ROLES = Object.freeze({ Usuario: 'u', Administrador: 'a' });
-const TIPOS_ADMINISTRADOR = Object.freeze(['pedido_nuevo', 'soporte_nueva', 'soporte_asignada']);
+const TIPOS_ADMINISTRADOR = Object.freeze(['pedido_nuevo', 'pago_por_verificar', 'soporte_nueva', 'soporte_asignada']);
 const TEXTOS = Object.freeze({
   pedido_nuevo: 'Pedido nuevo',
+  pago_por_verificar: 'Pago por verificar',
   pedido_confirmado: 'Pedido confirmado',
   pedido_cancelado: 'Pedido cancelado',
   pedido_en_preparacion: 'Pedido en preparación',

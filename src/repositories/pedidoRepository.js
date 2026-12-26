@@ -182,6 +182,14 @@ export function crearPedidoRepository({ pedidoModel, pedidoDetalleModel, pagoMod
     }, 'lectura_fallida');
   }
 
+  async function listarVerificadoresPagos(transaction) {
+    exigirTransaccion(transaction);
+    return ejecutar(async () => {
+      const filas = await usuarioModel.sequelize.query("SELECT u.id_usuario FROM usuarios u JOIN roles r ON r.id_rol = u.id_rol WHERE u.estado = 'activo' AND r.nombre = $rol AND EXISTS (SELECT 1 FROM rol_permisos rp JOIN permisos p ON p.id_permiso = rp.id_permiso WHERE rp.id_rol = u.id_rol AND p.codigo = 'pagos.verificar') ORDER BY u.id_usuario ASC LIMIT 100", { bind: { rol: ROL_ADMINISTRADOR }, type: 'SELECT', transaction, logging: false });
+      return filas.map((fila) => String(fila.id_usuario));
+    }, 'lectura_fallida');
+  }
+
   // Comprueba con FOR SHARE que el producto exista y siga activo en una categoría activa; NO lee el precio (DP-35 = S1).
   async function bloquearProductoActivo(idProducto, transaction) {
     // Exige un identificador canónico y la transacción.
@@ -493,5 +501,5 @@ export function crearPedidoRepository({ pedidoModel, pedidoDetalleModel, pagoMod
   }
 
   // Expone únicamente estas operaciones en un objeto congelado.
-  return Object.freeze({ buscarPorCodigo, leerTelefonoUsuario, leerConfiguracionNegocio, listarAdministradoresActivos, bloquearProductoActivo, crearPedido, crearDetalles, crearPago, crearPagoBancaMovil, crearComprobante, crearHistorial, crearAuditoria, crearNotificaciones, bloquearPedido, leerPagoPedido, leerDetallesPedido, leerProductoActivo, bloquearInventario, leerStockProducto, descontarStock, actualizarEstadoPedido, crearMovimientos, leerCostoProducto, fijarCostoDetalle });
+  return Object.freeze({ buscarPorCodigo, leerTelefonoUsuario, leerConfiguracionNegocio, listarAdministradoresActivos, listarVerificadoresPagos, bloquearProductoActivo, crearPedido, crearDetalles, crearPago, crearPagoBancaMovil, crearComprobante, crearHistorial, crearAuditoria, crearNotificaciones, bloquearPedido, leerPagoPedido, leerDetallesPedido, leerProductoActivo, bloquearInventario, leerStockProducto, descontarStock, actualizarEstadoPedido, crearMovimientos, leerCostoProducto, fijarCostoDetalle });
 }

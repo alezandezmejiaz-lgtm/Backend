@@ -90,7 +90,7 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
   // Exige el repositorio completo, la transacción, el reloj y funciones válidas: su ausencia es un error de composición, no de configuración.
   if (!operaciones.every((nombre) => typeof repositorio?.[nombre] === 'function') || typeof enTransaccion !== 'function' || typeof ahoraSegundos !== 'function' || typeof esperar !== 'function' || typeof aleatorio !== 'function' || !Number.isSafeInteger(maximoIntentos) || maximoIntentos < 1 || maximoIntentos > 10) throw new TypeError('Dependencias de pedidos incompletas.');
   if (leerTarifaIva !== undefined && typeof leerTarifaIva !== 'function') throw new TypeError('Dependencias de pedidos incompletas.');
-  if (bancaMovil !== undefined && !['crearPagoBancaMovil', 'crearComprobante'].every((nombre) => typeof repositorio?.[nombre] === 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
+  if (bancaMovil !== undefined && !['crearPagoBancaMovil', 'crearComprobante', 'listarVerificadoresPagos'].every((nombre) => typeof repositorio?.[nombre] === 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
   // El verificador de edad y el push son opcionales; si existen deben ser funciones.
   if ((verificarEdad !== undefined && typeof verificarEdad !== 'function') || (notificarPush !== undefined && typeof notificarPush !== 'function')) throw new TypeError('Dependencias de pedidos incompletas.');
   // Lee la configuración sin fallar si es parcial: lo que falte se traduce en 503 al solicitar.
@@ -376,8 +376,10 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     const administradores = await repositorio.listarAdministradoresActivos(t);
     // Persiste una notificación por administrador, solo con el tipo de evento y el código del pedido (RNF-082).
     if (administradores.length > 0) await repositorio.crearNotificaciones(administradores.map((destino) => ({ id_usuario: destino, titulo: 'Pedido nuevo', mensaje: `Pedido nuevo ${codigo}`, tipo: 'pedido_nuevo', leida: false, fecha, created_at: fecha, updated_at: fecha })), t);
+    const verificadores = datos.metodo_pago === 'banca_movil' ? await repositorio.listarVerificadoresPagos(t) : [];
+    if (verificadores.length > 0) await repositorio.crearNotificaciones(verificadores.map((destino) => ({ id_usuario: destino, titulo: 'Pago por verificar', mensaje: `Pago por verificar del pedido ${codigo}`, tipo: 'pago_por_verificar', leida: false, fecha, created_at: fecha, updated_at: fecha })), t);
     // Entrega lo necesario para responder y avisar después del COMMIT.
-    return { idPedido, administradores };
+    return { idPedido, administradores, verificadores };
   }
 
   // Abre la transacción y reintenta de forma acotada ante 1213 y 1205 reutilizando T0; devuelve el resultado o el pedido ya existente.
@@ -438,6 +440,11 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
     Promise.resolve().then(() => notificarPush({ tipo: 'pedido_nuevo', codigo, destinatarios: administradores })).catch(() => {});
   }
 
+  function avisarPagoPorVerificar(codigo, verificadores) {
+    if (notificarPush === undefined || verificadores.length === 0) return;
+    Promise.resolve().then(() => notificarPush({ tipo: 'pago_por_verificar', codigo, destinatarios: verificadores })).catch(() => {});
+  }
+
   // Registra el pedido del titular autenticado; entrada es el cuerpo sin validar e idUsuario sale siempre del JWT.
   async function registrar(entrada, idUsuario, adjunto = {}) {
     const multipart = adjunto?.multipart === true;
@@ -495,6 +502,7 @@ export function crearPedidoService({ configuracion, repositorio, enTransaccion, 
       }
       // Avisa por push solo después del COMMIT, sin esperar su resultado.
       avisarPush(codigo, resultado.administradores);
+      avisarPagoPorVerificar(codigo, resultado.verificadores);
       // Responde con el pedido nuevo, construido con los datos firmados y T0.
       return {
         // Indica que el pedido es nuevo (201).

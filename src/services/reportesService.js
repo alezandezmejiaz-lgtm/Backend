@@ -216,8 +216,8 @@ function armarPagos(filas) {
   return { datos, totales: { cantidad: cantidadTotal, monto_total: centimosATexto(montoTotal) } };
 }
 
-export function crearReportesService({ repositorio, autorizarPermisos, ahora = () => new Date() } = {}) {
-  const completo = OPERACIONES_REPOSITORIO.every((nombre) => typeof repositorio?.[nombre] === 'function') && [autorizarPermisos, ahora].every((operacion) => typeof operacion === 'function');
+export function crearReportesService({ repositorio, autorizarPermisos, ahora = () => new Date(), registrarExportacion } = {}) {
+  const completo = OPERACIONES_REPOSITORIO.every((nombre) => typeof repositorio?.[nombre] === 'function') && [autorizarPermisos, ahora].every((operacion) => typeof operacion === 'function') && (registrarExportacion === undefined || typeof registrarExportacion === 'function');
   if (!completo) throw new TypeError('Dependencias de reportes incompletas.');
 
   async function leer(trabajo) {
@@ -489,10 +489,19 @@ export function crearReportesService({ repositorio, autorizarPermisos, ahora = (
     if (filas.length > MAXIMO_FILAS_EXPORTACION) throw new ErrorExportacionReporte(MAXIMO_FILAS_EXPORTACION);
     const nombre = reporte === 'domicilios' ? nombreArchivoSeguro('reporte', reporte, opciones.mes.mes) : nombreArchivoSeguro('reporte', reporte, opciones.periodo.desde, opciones.periodo.hasta);
     const contenido = await leer(async () => generarCsv(COLUMNAS_FINANCIERAS[reporte], filas));
-    return { nombre, contenido, filas: filas.length };
+    return { nombre, contenido, filas: filas.length, auditoria: reporte === 'domicilios' ? { desde: null, hasta: null, mes: opciones.mes.mes } : { desde: opciones.periodo.desde, hasta: opciones.periodo.hasta } };
   }
 
   async function exportar(actor, reporte, consulta) {
+    const { auditoria, ...archivo } = await generarExportacion(actor, reporte, consulta);
+    if (registrarExportacion !== undefined) {
+      const fecha = instante();
+      await leer(() => registrarExportacion({ idUsuario: actor.id_usuario, fecha, detalle: { reporte, desde: auditoria.desde, hasta: auditoria.hasta, filas: archivo.filas, ...(auditoria.mes === undefined ? {} : { mes: auditoria.mes }) } }));
+    }
+    return archivo;
+  }
+
+  async function generarExportacion(actor, reporte, consulta) {
     if (!REPORTES_EXPORTABLES.includes(reporte)) throw noEncontrado();
     const generado = instante();
     const sinPaginacion = PARAMETROS[reporte].filter((clave) => clave !== 'pagina' && clave !== 'limite');
@@ -530,7 +539,7 @@ export function crearReportesService({ repositorio, autorizarPermisos, ahora = (
     const fechaLocal = new Date(generado.getTime() - DESPLAZAMIENTO_ECUADOR_MS).toISOString().slice(0, 10);
     const nombre = periodo === null ? nombreArchivoSeguro('reporte', reporte, fechaLocal) : nombreArchivoSeguro('reporte', reporte, periodo.desde, periodo.hasta);
     const contenido = await leer(async () => generarCsv(COLUMNAS[reporte], filas));
-    return { nombre, contenido, filas: filas.length };
+    return { nombre, contenido, filas: filas.length, auditoria: { desde: periodo?.desde ?? null, hasta: periodo?.hasta ?? null } };
   }
 
   return Object.freeze({ dashboard, pedidosPorEstado, pagos, inventario, movimientos, exportar, ventas: (actor, consulta) => consultarFinanciero('ventas', actor, consulta), productosVendidos: (actor, consulta) => consultarFinanciero('productos-vendidos', actor, consulta), utilidades: (actor, consulta) => consultarFinanciero('utilidades', actor, consulta), iva: (actor, consulta) => consultarFinanciero('iva', actor, consulta), perdidas: (actor, consulta) => consultarFinanciero('perdidas', actor, consulta), domicilios: (actor, consulta) => consultarFinanciero('domicilios', actor, consulta) });

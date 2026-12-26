@@ -358,3 +358,12 @@ test('aviso de asignación de soporte: soporte_asignada va al Administrador asig
   assert.deepEqual(llamadas.publicaciones.map((p) => p.carga.web.notification.body), ['Solicitud de soporte asignada']);
   assert.equal(/asunto|descripcion|mensaje/i.test(JSON.stringify(llamadas.publicaciones.map((p) => p.carga))), false);
 });
+
+test('aviso de pago por verificar: pago_por_verificar va a los Administradores con el código del pedido y un texto fijo, sin importe ni datos personales', async () => {
+  const { crearCliente, llamadas } = crearClienteFalso();
+  const push = crearPushBeams({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS, crearCliente });
+  await push.notificar({ tipo: 'pago_por_verificar', codigo: 'PED-0001', destinatarios: ['1', '2'] });
+  assert.deepEqual(llamadas.publicaciones.map((p) => p.usuarios), [[esperado('Administrador', '1'), esperado('Administrador', '2')]]);
+  assert.deepEqual(llamadas.publicaciones.map((p) => p.carga.web.notification.body), ['Pago por verificar PED-0001']);
+  assert.equal(/importe|total|comprobante|correo|telefono/i.test(JSON.stringify(llamadas.publicaciones.map((p) => p.carga))), false);
+});

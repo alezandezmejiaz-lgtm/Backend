@@ -62,7 +62,7 @@ export const errorRepo = (codigo) => new ErrorPedidoRepository(codigo);
 export const errorMysql = (errno) => Object.assign(new Error('fallo ficticio'), { original: { errno } });
 
 // Crea el almacén transaccional y el repositorio doble que opera sobre él.
-export function crearAlmacen({ productos = new Map([['1', true], ['2', true]]), telefono = TELEFONO_VALIDO, configuracion = configuracionAbierta(), administradores = ['10', '11'], fallos = {}, ganchos = {}, fallosCierre = [] } = {}) {
+export function crearAlmacen({ productos = new Map([['1', true], ['2', true]]), telefono = TELEFONO_VALIDO, configuracion = configuracionAbierta(), administradores = ['10', '11'], verificadores = ['10'], fallos = {}, ganchos = {}, fallosCierre = [] } = {}) {
   // Estado confirmado: solo lo que sobrevive a un COMMIT.
   const confirmado = { pedidos: [], detalles: [], pagos: [], comprobantes: [], historial: [], auditorias: [], notificaciones: [] };
   // Estado provisional de la transacción abierta.
@@ -127,6 +127,7 @@ export function crearAlmacen({ productos = new Map([['1', true], ['2', true]]), 
     async leerConfiguracionNegocio() { await pasar('leerConfiguracionNegocio', []); return typeof configuracion === 'function' ? configuracion() : configuracion; },
     // Administradores activos, leídos dentro de la transacción.
     async listarAdministradoresActivos(t) { await pasar('listarAdministradoresActivos', [t]); exigirTransaccion(t, 'listarAdministradoresActivos'); return [...administradores]; },
+    async listarVerificadoresPagos(t) { await pasar('listarVerificadoresPagos', [t]); exigirTransaccion(t, 'listarVerificadoresPagos'); return [...verificadores]; },
     // Bloqueo compartido de un producto activo.
     async bloquearProductoActivo(id, t) { await pasar('bloquearProductoActivo', [id, t]); exigirTransaccion(t, 'bloquearProductoActivo'); return productos.get(id) === true; },
     // Inserta el pedido; la clave duplicada se informa con el código propio.

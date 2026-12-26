@@ -18,7 +18,8 @@ const ENERO = 'desde=2027-01-01&hasta=2027-02-01';
 const RUTAS = [['dashboard', PERMISOS_REPORTES.dashboard], ['pedidos-por-estado', PERMISOS_REPORTES.reportes], ['inventario', PERMISOS_REPORTES.reportes], ['movimientos', PERMISOS_REPORTES.reportes], ['pagos', PERMISOS_REPORTES.reportes]];
 const TODOS = [...PERMISOS_CARGA, PERMISOS_REPORTES.dashboard, PERMISOS_REPORTES.reportes, PERMISOS_REPORTES.exportar];
 
-async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, datos = datosReportes() } = {}) {
+async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, datos = datosReportes(), fallaAuditoria = false } = {}) {
+  const auditorias = [];
   const password_hash = await generarHash(CLAVE);
   const cuentas = [
     { id_usuario: '1', rol: 'Administrador', estado: 'activo', correo: 'admin@example.test', password_hash },
@@ -31,7 +32,7 @@ async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, da
     cuentas: { buscarCuentaPorCorreo: async (correo) => cuentas.find((c) => c.correo === correo) ?? null },
     identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null, buscarHashPorId: leerHashDoble(cuentas) },
     permisos: { codigosDeRol: async () => { if (asignados.falla) throw new Error('SELECT secreto-interno'); return asignados.lista; } },
-    altas: { crearAuditoria: async () => {}, existeSesionCerrada: sinCierresDoble },
+    altas: { crearAuditoria: async (datos) => { if (datos?.accion !== 'exportar_reporte') return; if (fallaAuditoria) throw new Error('INSERT secreto-interno'); auditorias.push(datos); }, existeSesionCerrada: sinCierresDoble },
     listados: {},
     ...(conServicio ? { reportes: doble.repositorio } : {})
   };
@@ -52,7 +53,7 @@ async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, da
     const r = await fetch(`http://127.0.0.1:${servidor.address().port}${ruta}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ correo, contrasena: CLAVE }) });
     return (await r.json()).token;
   };
-  return { pedir, pedirCrudo, doble, asignados, cuentas, sesionAdmin: () => iniciar('/api/admin/sesion', 'admin@example.test'), sesionUsuario: () => iniciar('/api/usuarios/sesion', 'usuario@example.test'), sesion };
+  return { pedir, pedirCrudo, doble, asignados, cuentas, auditorias, sesionAdmin: () => iniciar('/api/admin/sesion', 'admin@example.test'), sesionUsuario: () => iniciar('/api/usuarios/sesion', 'usuario@example.test'), sesion };
 }
 
 const resumen = ({ estado, cuerpo }) => [estado, cuerpo];
@@ -363,4 +364,42 @@ test('utilidades CSV: escape de fórmulas solo en texto, comillas por coma, comi
   assert.equal(generarCsv([{ clave: 'a', tipo: 'texto' }], []), '\uFEFFa\r\n');
   assert.equal(nombreArchivoSeguro('reporte', 'Pagos/../x', '2027-01-01'), 'reporte-pagos-..-x-2027-01-01.csv'.replace('..', '--'));
   assert.equal(/^[a-z0-9-]+\.csv$/.test(nombreArchivoSeguro('reporte', '<script>"\r\n', '2027-01-01')), true);
+});
+
+test('auditoría de exportaciones: cada CSV exitoso registra exportar_reporte con reporte, desde, hasta y filas, sin contenido ni datos personales, y los rechazos no registran nada', async (t) => {
+  const m = await montar(t);
+  const token = await m.sesionAdmin();
+  const r = await m.pedirCrudo(`${BASE}/pedidos-por-estado/exportacion?formato=csv&${ENERO}`, token);
+  assert.equal(r.estado, 200);
+  assert.deepEqual(m.auditorias.map((a) => [a.accion, a.entidad, a.id_usuario, a.id_registro, a.detalle]), [['exportar_reporte', 'reportes', '1', null, { reporte: 'pedidos-por-estado', desde: '2027-01-01', hasta: '2027-02-01', filas: 6 }]]);
+  await m.pedirCrudo(`${BASE}/pagos/exportacion?formato=csv&${ENERO}`, token);
+  await m.pedirCrudo(`${BASE}/movimientos/exportacion?formato=csv&${ENERO}&producto=1`, token);
+  const inventario = await m.pedirCrudo(`${BASE}/inventario/exportacion?formato=csv&estado=bajo_minimo`, token);
+  assert.deepEqual(m.auditorias.slice(1).map((a) => [a.detalle.reporte, a.detalle.desde, a.detalle.hasta, a.detalle.filas]), [['pagos', '2027-01-01', '2027-02-01', m.auditorias[1].detalle.filas], ['movimientos', '2027-01-01', '2027-02-01', m.auditorias[2].detalle.filas], ['inventario', null, null, inventario.texto.split('\r\n').filter((linea) => linea !== '').length - 1]]);
+  assert.equal(m.auditorias.every((a) => a.fecha instanceof Date && a.created_at === a.fecha && Object.keys(a.detalle).sort().join() === 'desde,filas,hasta,reporte'), true);
+  assert.equal(/REF-SECRETA|estado,cantidad|correo|telefono|@example/.test(JSON.stringify(m.auditorias)), false);
+  const antes = m.auditorias.length;
+  for (const ruta of ['pedidos-por-estado/exportacion?formato=pdf', 'pedidos-por-estado/exportacion?formato=csv&desde=2027-02-01&hasta=2027-01-01', 'productos-mas-vendidos/exportacion?formato=csv', 'pagos/exportacion']) assert.notEqual((await m.pedirCrudo(`${BASE}/${ruta}`, token)).estado, 200, ruta);
+  assert.equal((await m.pedirCrudo(`${BASE}/pagos?${ENERO}`, token)).estado, 200);
+  assert.equal(m.auditorias.length, antes);
+  const sinPermiso = await montar(t, { permisos: [...PERMISOS_CARGA, PERMISOS_REPORTES.reportes] });
+  assert.equal((await sinPermiso.pedirCrudo(`${BASE}/pagos/exportacion?formato=csv&${ENERO}`, await sinPermiso.sesionAdmin())).estado, 403);
+  assert.deepEqual([sinPermiso.auditorias.length], [0]);
+});
+
+test('auditoría de exportaciones: si la auditoría falla responde 503 no_disponible sin entregar el archivo ni detalles', async (t) => {
+  const m = await montar(t, { fallaAuditoria: true });
+  const token = await m.sesionAdmin();
+  for (const [ruta, consulta] of [['pedidos-por-estado', ENERO], ['pagos', ENERO], ['inventario', 'estado=bajo_minimo'], ['movimientos', ENERO]]) {
+    const r = await m.pedirCrudo(`${BASE}/${ruta}/exportacion?formato=csv&${consulta}`, token);
+    assert.deepEqual([r.estado, r.cabeceras.get('content-type'), r.cabeceras.get('content-disposition'), JSON.parse(r.texto), r.texto.includes('secreto')], [503, 'application/json; charset=utf-8', null, { error: 'no_disponible' }, false], ruta);
+  }
+  assert.equal(m.auditorias.length, 0);
+});
+
+test('el servicio de reportes acepta un registrador de exportaciones opcional y rechaza uno que no sea una función', () => {
+  const repositorio = crearRepositorioReportes({ ...datosReportes() }).repositorio;
+  assert.doesNotThrow(() => crearReportesService({ repositorio, autorizarPermisos: async () => [] }));
+  assert.doesNotThrow(() => crearReportesService({ repositorio, autorizarPermisos: async () => [], registrarExportacion: async () => {} }));
+  assert.throws(() => crearReportesService({ repositorio, autorizarPermisos: async () => [], registrarExportacion: 5 }), TypeError);
 });

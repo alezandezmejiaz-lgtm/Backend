@@ -19,7 +19,8 @@ const TODOS = [...PERMISOS_CARGA, PERMISOS_REPORTES.dashboard, PERMISOS_REPORTES
 const NUEVOS = ['ventas', 'productos-vendidos', 'utilidades', 'iva', 'perdidas', 'domicilios'];
 const BOM = '﻿';
 
-async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, datos = datosVentasReportes() } = {}) {
+async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, datos = datosVentasReportes(), fallaAuditoria = false } = {}) {
+  const auditorias = [];
   const password_hash = await generarHash(CLAVE);
   const cuentas = [
     { id_usuario: '1', rol: 'Administrador', estado: 'activo', correo: 'admin@example.test', password_hash },
@@ -31,7 +32,7 @@ async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, da
     cuentas: { buscarCuentaPorCorreo: async (correo) => cuentas.find((c) => c.correo === correo) ?? null },
     identidades: { buscarIdentidadPorId: async (id) => cuentas.find((c) => c.id_usuario === id) ?? null, buscarHashPorId: leerHashDoble(cuentas) },
     permisos: { codigosDeRol: async () => permisos },
-    altas: { crearAuditoria: async () => {}, existeSesionCerrada: sinCierresDoble },
+    altas: { crearAuditoria: async (datos) => { if (datos?.accion !== 'exportar_reporte') return; if (fallaAuditoria) throw new Error('INSERT secreto-interno'); auditorias.push(datos); }, existeSesionCerrada: sinCierresDoble },
     listados: {},
     ...(conServicio ? { reportes: doble.repositorio } : {})
   };
@@ -46,7 +47,7 @@ async function montar(t, { conServicio = true, permisos = TODOS, fallos = {}, da
     return { estado: r.status, cabeceras: r.headers, cuerpo: !esCsv && crudo ? JSON.parse(crudo) : null, texto: crudo.replace(BOM, ''), bytes };
   };
   const iniciar = async (ruta, correo) => (await (await fetch(url(ruta), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ correo, contrasena: CLAVE }) })).json()).token;
-  return { pedir, doble, sesionAdmin: () => iniciar('/api/admin/sesion', 'admin@example.test'), sesionUsuario: () => iniciar('/api/usuarios/sesion', 'usuario@example.test') };
+  return { pedir, doble, auditorias, sesionAdmin: () => iniciar('/api/admin/sesion', 'admin@example.test'), sesionUsuario: () => iniciar('/api/usuarios/sesion', 'usuario@example.test') };
 }
 
 const resumen = ({ estado, cuerpo }) => [estado, cuerpo];
@@ -386,4 +387,28 @@ test('repositorio: productos con LEFT JOIN y activos sin ventas, pérdidas, domi
   for (const mala of [{ desde: '2027-02-30', hasta: '2027-03-01' }, { desde: '2027-01-01' }, { desde: "2027-01-01'; --", hasta: '2027-02-01' }]) await assert.rejects(repo.sumarGastos(mala), { codigo: 'entrada_invalida' });
   await assert.rejects(crearReportesRepository({ sequelize: sequelizeFalso([new Error('SELECT secreto')]) }).agregarPerdidas({ inicio, fin }), (e) => e.codigo === 'consulta_fallida' && !e.message.includes('secreto'));
   await assert.rejects(crearReportesRepository({ sequelize: sequelizeFalso([[{ ...fila, total_vendido: 'x' }]]) }).agregarVentasPorProducto({ inicio, fin }), { codigo: 'consulta_fallida' });
+});
+
+test('auditoría de exportaciones financieras: cada CSV registra exportar_reporte con reporte, desde, hasta y filas (domicilios con su mes), sin datos personales, y si la auditoría falla responde 503 sin archivo', async (t) => {
+  const m = await montar(t);
+  const token = await m.sesionAdmin();
+  for (const ruta of NUEVOS) {
+    const exportacion = await m.pedir(`${BASE}/${ruta}/exportacion?formato=csv&${ruta === 'domicilios' ? 'mes=2027-01' : ENERO}`, token);
+    assert.equal(exportacion.estado, 200, ruta);
+  }
+  assert.deepEqual(m.auditorias.map((a) => a.detalle.reporte), NUEVOS);
+  for (const a of m.auditorias) {
+    assert.deepEqual([a.accion, a.entidad, a.id_usuario, a.id_registro], ['exportar_reporte', 'reportes', '1', null]);
+    assert.equal(Number.isSafeInteger(a.detalle.filas) && a.detalle.filas >= 0, true, a.detalle.reporte);
+    if (a.detalle.reporte === 'domicilios') assert.deepEqual([a.detalle.desde, a.detalle.hasta, a.detalle.mes], [null, null, '2027-01']);
+    else assert.deepEqual([a.detalle.desde, a.detalle.hasta, Object.hasOwn(a.detalle, 'mes')], ['2027-01-01', '2027-02-01', false]);
+  }
+  assert.equal(/correo|telefono|@example|REF-/.test(JSON.stringify(m.auditorias)), false);
+  const falla = await montar(t, { fallaAuditoria: true });
+  const tokenFalla = await falla.sesionAdmin();
+  for (const ruta of NUEVOS) {
+    const r = await falla.pedir(`${BASE}/${ruta}/exportacion?formato=csv&${ruta === 'domicilios' ? 'mes=2027-01' : ENERO}`, tokenFalla);
+    assert.deepEqual([r.estado, r.cuerpo, r.cabeceras.get('content-disposition'), r.texto.includes('secreto')], [503, { error: 'no_disponible' }, null, false], ruta);
+  }
+  assert.equal(falla.auditorias.length, 0);
 });
