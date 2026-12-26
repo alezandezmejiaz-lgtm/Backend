@@ -89,6 +89,15 @@ const PALABRAS_GENERICAS = new Set(['cuanto', 'cuesta', 'cuestan', 'precio', 'pr
 const CODIGO_PEDIDO = /\bped-[a-z0-9]{3,36}\b/i;
 const MAXIMO_FILAS_CONTEXTO = 10;
 const MAXIMO_PEDIDOS_CONTEXTO = 5;
+const MAXIMO_CATEGORIAS_CONTEXTO = 3;
+const CONECTORES_CATEGORIA = new Set(['y', 'e', 'o', 'u', 'de', 'del', 'la', 'las', 'el', 'los']);
+
+function formasDePalabra(palabra) {
+  const formas = new Set([palabra]);
+  if (palabra.length > 3 && palabra.endsWith('es')) formas.add(palabra.slice(0, -2));
+  if (palabra.length > 3 && palabra.endsWith('s')) formas.add(palabra.slice(0, -1));
+  return formas;
+}
 
 function palabrasDeBusqueda(mensaje) {
   const vistas = new Set();
@@ -111,12 +120,63 @@ const aProductoContexto = ({ nombre, marca, presentacion, precio, categoria, dis
 export function crearProveedoresDeContexto({ catalogoPublico, pedidoConsulta } = {}) {
   if (typeof catalogoPublico?.listarProductos !== 'function' || typeof catalogoPublico?.listarCategorias !== 'function' || typeof pedidoConsulta?.listarPropios !== 'function' || typeof pedidoConsulta?.detallePropio !== 'function') throw new TypeError('Dependencias de asistentes incompletas.');
 
+  async function categoriasMencionadas(mensaje) {
+    let lista;
+    try {
+      lista = (await catalogoPublico.listarCategorias()).datos;
+    } catch {
+      return { categorias: [], usadas: new Set() };
+    }
+    if (!Array.isArray(lista)) return { categorias: [], usadas: new Set() };
+    const fichas = normalizarTexto(mensaje).split(' ').filter((palabra) => palabra !== '').map((palabra) => ({ palabra, formas: formasDePalabra(palabra) }));
+    const categorias = [];
+    const usadas = new Set();
+    for (const categoria of lista) {
+      if (categorias.length >= MAXIMO_CATEGORIAS_CONTEXTO) break;
+      if (typeof categoria?.nombre !== 'string' || (typeof categoria.id_categoria !== 'string' && typeof categoria.id_categoria !== 'number')) continue;
+      const significativas = normalizarTexto(categoria.nombre).split(' ').filter((palabra) => palabra.length >= 2 && !CONECTORES_CATEGORIA.has(palabra));
+      if (significativas.length === 0) continue;
+      const coincidencias = significativas.map((palabra) => {
+        const formas = formasDePalabra(palabra);
+        return fichas.filter((ficha) => [...ficha.formas].some((forma) => formas.has(forma)));
+      });
+      if (coincidencias.some((fichasCoincidentes) => fichasCoincidentes.length === 0)) continue;
+      categorias.push({ id_categoria: String(categoria.id_categoria), nombre: categoria.nombre });
+      for (const fichasCoincidentes of coincidencias) for (const ficha of fichasCoincidentes) usadas.add(ficha.palabra);
+    }
+    return { categorias, usadas };
+  }
+
+  async function productosPorCategorias(categorias, palabras) {
+    const filas = [];
+    for (const categoria of categorias) {
+      if (filas.length >= MAXIMO_FILAS_CONTEXTO) break;
+      const consulta = { limite: String(MAXIMO_FILAS_CONTEXTO), categoria: categoria.id_categoria };
+      if (palabras.length > 0) consulta.q = palabras.join(' ');
+      const { datos } = await catalogoPublico.listarProductos(consulta);
+      filas.push(...datos);
+    }
+    return filas.slice(0, MAXIMO_FILAS_CONTEXTO);
+  }
+
   async function catalogo({ mensaje }) {
+    const { categorias, usadas } = await categoriasMencionadas(mensaje);
+    const restantes = categorias.length === 0 ? [] : palabrasDeBusqueda(normalizarTexto(mensaje).split(' ').filter((palabra) => !usadas.has(palabra)).join(' '));
+    if (categorias.length > 0 && restantes.length === 0) {
+      const porCategoria = await productosPorCategorias(categorias, []);
+      if (porCategoria.length === 0) return null;
+      return { productos: porCategoria.map(aProductoContexto) };
+    }
     const palabras = palabrasDeBusqueda(mensaje);
     const consulta = { limite: String(MAXIMO_FILAS_CONTEXTO) };
     if (palabras.length > 0) consulta.q = palabras.join(' ');
     const { datos } = await catalogoPublico.listarProductos(consulta);
-    if (datos.length === 0) return null;
+    if (datos.length === 0) {
+      if (categorias.length === 0) return null;
+      const porCategoria = await productosPorCategorias(categorias, restantes);
+      if (porCategoria.length === 0) return null;
+      return { productos: porCategoria.map(aProductoContexto) };
+    }
     const contexto = { productos: datos.slice(0, MAXIMO_FILAS_CONTEXTO).map(aProductoContexto) };
     if (palabras.length === 0 || /\bcategorias?\b/.test(normalizarTexto(mensaje))) contexto.categorias = (await catalogoPublico.listarCategorias()).datos.map(({ nombre }) => nombre);
     return contexto;
