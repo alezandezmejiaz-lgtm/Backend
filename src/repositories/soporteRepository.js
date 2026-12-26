@@ -49,7 +49,7 @@ const entero = (valor) => {
 };
 const aSolicitud = (fila) => {
   if (!ESTADOS.includes(fila.estado)) throw new TypeError('Estado inconsistente.');
-  return { id_solicitud: String(fila.id_solicitud), id_usuario: String(fila.id_usuario), id_pedido: aIdOpcional(fila.id_pedido), asunto: String(fila.asunto), descripcion: String(fila.descripcion), estado: fila.estado, id_asignado: aIdOpcional(fila.id_asignado), created_at: aIso(fila.created_at), updated_at: aIso(fila.updated_at), ...(fila.cliente === undefined ? {} : { cliente: fila.cliente === null ? null : String(fila.cliente) }) };
+  return { id_solicitud: String(fila.id_solicitud), id_usuario: String(fila.id_usuario), id_pedido: aIdOpcional(fila.id_pedido), asunto: String(fila.asunto), descripcion: String(fila.descripcion), estado: fila.estado, id_asignado: aIdOpcional(fila.id_asignado), created_at: aIso(fila.created_at), updated_at: aIso(fila.updated_at), ...(fila.cliente === undefined ? {} : { cliente: fila.cliente === null ? null : String(fila.cliente) }), ...(fila.asignado_nombre === undefined ? {} : { asignado_nombre: fila.asignado_nombre === null ? null : String(fila.asignado_nombre) }) };
 };
 
 export function crearSoporteRepository({ sequelize } = {}) {
@@ -105,6 +105,35 @@ export function crearSoporteRepository({ sequelize } = {}) {
       if (Number(afectadas) > 0 || desde !== hacia) return Number(afectadas);
       const coincidentes = await consultar('SELECT s.id_solicitud FROM solicitudes_soporte s WHERE s.id_solicitud = CAST($idSolicitud AS SIGNED) AND s.estado = $desde', { idSolicitud, desde }, transaction);
       return Array.isArray(coincidentes) ? coincidentes.length : 0;
+    }, 'escritura_fallida');
+  }
+
+  const ASIGNABLE = "FROM usuarios u JOIN roles r ON r.id_rol = u.id_rol WHERE u.estado = 'activo' AND r.nombre = 'Administrador' AND EXISTS (SELECT 1 FROM rol_permisos rp JOIN permisos p ON p.id_permiso = rp.id_permiso WHERE rp.id_rol = u.id_rol AND p.codigo = 'soporte.atender')";
+
+  async function listarAsignables(transaction) {
+    return ejecutar(async () => {
+      const filas = await consultar(`SELECT u.id_usuario, u.nombre_completo ${ASIGNABLE} ORDER BY u.nombre_completo ASC, u.id_usuario ASC LIMIT 100`, {}, transaction);
+      return filas.map((fila) => ({ id_usuario: String(fila.id_usuario), nombre_completo: String(fila.nombre_completo) }));
+    }, 'consulta_fallida');
+  }
+
+  async function leerAsignable(idUsuario, transaction) {
+    exigirTransaccion(transaction);
+    exigirIdentificador(idUsuario);
+    return ejecutar(async () => {
+      const filas = await consultar(`SELECT u.id_usuario ${ASIGNABLE} AND u.id_usuario = CAST($idUsuario AS SIGNED)`, { idUsuario }, transaction);
+      return filas[0] !== undefined;
+    }, 'consulta_fallida');
+  }
+
+  async function asignarSolicitud({ idSolicitud, idAsignado, estado, fecha } = {}, transaction) {
+    exigirTransaccion(transaction);
+    exigirIdentificador(idSolicitud);
+    exigirIdentificador(idAsignado);
+    if (!ESTADOS.includes(estado) || estado === 'resuelta' || !fechaValida(fecha)) throw new ErrorSoporteRepository('entrada_invalida');
+    return ejecutar(async () => {
+      const afectadas = await consultar('UPDATE solicitudes_soporte SET id_asignado = CAST($idAsignado AS SIGNED), updated_at = $fecha WHERE id_solicitud = CAST($idSolicitud AS SIGNED) AND estado = $estado AND NOT (id_asignado <=> CAST($idAsignado AS SIGNED))', { idSolicitud, idAsignado, estado, fecha }, transaction, 'BULKUPDATE');
+      return Number(afectadas);
     }, 'escritura_fallida');
   }
 
@@ -165,7 +194,7 @@ export function crearSoporteRepository({ sequelize } = {}) {
     exigirIdentificador(idSolicitud);
     return ejecutar(async () => {
       const cliente = conCliente === true ? ', u.nombre_completo AS cliente' : '';
-      const filas = await consultar(`SELECT ${COLUMNAS_SOLICITUD}${cliente} FROM solicitudes_soporte s LEFT JOIN usuarios u ON u.id_usuario = s.id_usuario WHERE s.id_solicitud = CAST($idSolicitud AS SIGNED)`, { idSolicitud });
+      const filas = await consultar(`SELECT ${COLUMNAS_SOLICITUD}, a.nombre_completo AS asignado_nombre${cliente} FROM solicitudes_soporte s LEFT JOIN usuarios u ON u.id_usuario = s.id_usuario LEFT JOIN usuarios a ON a.id_usuario = s.id_asignado WHERE s.id_solicitud = CAST($idSolicitud AS SIGNED)`, { idSolicitud });
       return filas[0] === undefined ? null : aSolicitud(filas[0]);
     }, 'consulta_fallida');
   }
@@ -197,11 +226,11 @@ export function crearSoporteRepository({ sequelize } = {}) {
       }
       const donde = condiciones.length === 0 ? '' : ` WHERE ${condiciones.join(' AND ')}`;
       const cliente = conCliente === true ? ', u.nombre_completo AS cliente' : '';
-      const filas = await consultar(`SELECT s.id_solicitud, s.id_pedido, s.asunto, s.estado, s.id_asignado, s.created_at, s.updated_at${cliente} FROM solicitudes_soporte s LEFT JOIN usuarios u ON u.id_usuario = s.id_usuario${donde} ORDER BY s.updated_at DESC, s.id_solicitud DESC LIMIT ${limite} OFFSET ${(pagina - 1) * limite}`, bind);
+      const filas = await consultar(`SELECT s.id_solicitud, s.id_pedido, s.asunto, s.estado, s.id_asignado, s.created_at, s.updated_at, a.nombre_completo AS asignado_nombre${cliente} FROM solicitudes_soporte s LEFT JOIN usuarios u ON u.id_usuario = s.id_usuario LEFT JOIN usuarios a ON a.id_usuario = s.id_asignado${donde} ORDER BY s.updated_at DESC, s.id_solicitud DESC LIMIT ${limite} OFFSET ${(pagina - 1) * limite}`, bind);
       const conteo = await consultar(`SELECT COUNT(*) AS total FROM solicitudes_soporte s${donde}`, bind);
-      return { total: entero(conteo[0]?.total ?? 0), filas: filas.map((fila) => ({ id_solicitud: String(fila.id_solicitud), id_pedido: aIdOpcional(fila.id_pedido), asunto: String(fila.asunto), estado: fila.estado, id_asignado: aIdOpcional(fila.id_asignado), created_at: aIso(fila.created_at), updated_at: aIso(fila.updated_at), ...(conCliente === true ? { cliente: fila.cliente === null || fila.cliente === undefined ? null : String(fila.cliente) } : {}) })) };
+      return { total: entero(conteo[0]?.total ?? 0), filas: filas.map((fila) => ({ id_solicitud: String(fila.id_solicitud), id_pedido: aIdOpcional(fila.id_pedido), asunto: String(fila.asunto), estado: fila.estado, id_asignado: aIdOpcional(fila.id_asignado), asignado_nombre: fila.asignado_nombre === null || fila.asignado_nombre === undefined ? null : String(fila.asignado_nombre), created_at: aIso(fila.created_at), updated_at: aIso(fila.updated_at), ...(conCliente === true ? { cliente: fila.cliente === null || fila.cliente === undefined ? null : String(fila.cliente) } : {}) })) };
     }, 'consulta_fallida');
   }
 
-  return Object.freeze({ existePedidoPropio, listarAdministradoresActivos, crearSolicitud, bloquearSolicitud, actualizarSolicitud, crearRespuesta, crearNotificaciones, listarSolicitudesPropias, leerSolicitudPropia, leerSolicitudAdmin, listarRespuestas, listarSolicitudesAdmin });
+  return Object.freeze({ existePedidoPropio, listarAdministradoresActivos, crearSolicitud, bloquearSolicitud, actualizarSolicitud, crearRespuesta, crearNotificaciones, listarSolicitudesPropias, leerSolicitudPropia, leerSolicitudAdmin, listarRespuestas, listarSolicitudesAdmin, listarAsignables, leerAsignable, asignarSolicitud });
 }

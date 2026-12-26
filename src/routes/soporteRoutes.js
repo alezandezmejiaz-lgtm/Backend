@@ -8,4 +8,6 @@ export function registrarRutasSoporte({ app, express, controlador }) {
   app.get('/api/admin/soporte/solicitudes/:id', controlador.exigirAdministrador, controlador.detalleAdmin);
   app.post('/api/admin/soporte/solicitudes/:id/respuestas', controlador.exigirAdministrador, cuerpo, controlador.responderAdmin);
   app.post('/api/admin/soporte/solicitudes/:id/estado', controlador.exigirAdministrador, cuerpo, controlador.cambiarEstado);
+  app.post('/api/admin/soporte/solicitudes/:id/asignacion', controlador.exigirAdministrador, cuerpo, controlador.asignar);
+  app.get('/api/admin/soporte/asignables', controlador.exigirAdministrador, controlador.listarAsignables);
 }

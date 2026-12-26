@@ -349,3 +349,12 @@ test('el SDK real nunca llega a la red en las pruebas: publicar con un cliente r
   assert.equal(intentos.every(([tipo, destino]) => tipo === 'https' && destino === `${INSTANCIA}.pushnotifications.pusher.com`), true);
   assert.equal(intentos.length, 1);
 });
+
+test('aviso de asignación de soporte: soporte_asignada va al Administrador asignado con su texto y sin código ni contenido de la solicitud', async () => {
+  const { crearCliente, llamadas } = crearClienteFalso();
+  const push = crearPushBeams({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS, crearCliente });
+  await push.notificar({ tipo: 'soporte_asignada', destinatarios: ['2'] });
+  assert.deepEqual(llamadas.publicaciones.map((p) => p.usuarios), [[esperado('Administrador', '2')]]);
+  assert.deepEqual(llamadas.publicaciones.map((p) => p.carga.web.notification.body), ['Solicitud de soporte asignada']);
+  assert.equal(/asunto|descripcion|mensaje/i.test(JSON.stringify(llamadas.publicaciones.map((p) => p.carga))), false);
+});

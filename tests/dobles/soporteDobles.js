@@ -74,6 +74,17 @@ export function crearAlmacenSoporte({ fallos = {}, pedidos = [{ id_pedido: '50',
       s.updated_at = aIso(fecha);
       return 1;
     },
+    async listarAsignables() { pasar('listarAsignables'); return usuarios.filter((u) => u.rol === 'Administrador' && u.estado === 'activo' && u.atender !== false).sort((a, b) => (a.nombre_completo < b.nombre_completo ? -1 : a.nombre_completo > b.nombre_completo ? 1 : Number(a.id_usuario) - Number(b.id_usuario))).map((u) => ({ id_usuario: u.id_usuario, nombre_completo: u.nombre_completo })); },
+    async leerAsignable(idUsuario, t) { exigir(t, 'leerAsignable'); pasar('leerAsignable'); return usuarios.some((u) => u.id_usuario === idUsuario && u.rol === 'Administrador' && u.estado === 'activo' && u.atender !== false); },
+    async asignarSolicitud({ idSolicitud, idAsignado, estado, fecha }, t) {
+      exigir(t, 'asignarSolicitud');
+      pasar('asignarSolicitud');
+      const s = copia.solicitudes.find((x) => x.id_solicitud === idSolicitud && x.estado === estado && x.id_asignado !== idAsignado);
+      if (s === undefined) return 0;
+      s.id_asignado = idAsignado;
+      s.updated_at = aIso(fecha);
+      return 1;
+    },
     async crearRespuesta({ idSolicitud, idUsuario, mensaje, fecha }, t) {
       exigir(t, 'crearRespuesta');
       pasar('crearRespuesta');
@@ -97,14 +108,14 @@ export function crearAlmacenSoporte({ fallos = {}, pedidos = [{ id_pedido: '50',
       pasar('leerSolicitudAdmin');
       const s = bd.solicitudes.find((x) => x.id_solicitud === idSolicitud);
       if (s === undefined) return null;
-      return { ...fila(s), ...(conCliente ? { cliente: usuarios.find((u) => u.id_usuario === s.id_usuario)?.nombre_completo ?? null } : {}) };
+      return { ...fila(s), asignado_nombre: usuarios.find((u) => u.id_usuario === s.id_asignado)?.nombre_completo ?? null, ...(conCliente ? { cliente: usuarios.find((u) => u.id_usuario === s.id_usuario)?.nombre_completo ?? null } : {}) };
     },
     async listarRespuestas({ idSolicitud }) { pasar('listarRespuestas'); return bd.respuestas.filter((r) => r.id_solicitud === idSolicitud).sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : Number(a.id_respuesta) - Number(b.id_respuesta))).map(fila); },
     async listarSolicitudesAdmin({ estado, idAsignado, inicio, fin, pagina, limite, conCliente = false }) {
       pasar('listarSolicitudesAdmin');
       if (!Number.isSafeInteger(pagina) || limite > 50) throw new ErrorSoporteRepository('entrada_invalida');
       const filtradas = bd.solicitudes.filter((s) => (estado === undefined || s.estado === estado) && (idAsignado === undefined || s.id_asignado === idAsignado) && (inicio === undefined || (new Date(s.created_at) >= inicio && new Date(s.created_at) < fin))).sort(orden);
-      return { total: filtradas.length, filas: filtradas.slice((pagina - 1) * limite, pagina * limite).map((s) => ({ ...fila(s), ...(conCliente ? { cliente: usuarios.find((u) => u.id_usuario === s.id_usuario)?.nombre_completo ?? null } : {}) })) };
+      return { total: filtradas.length, filas: filtradas.slice((pagina - 1) * limite, pagina * limite).map((s) => ({ ...fila(s), asignado_nombre: usuarios.find((u) => u.id_usuario === s.id_asignado)?.nombre_completo ?? null, ...(conCliente ? { cliente: usuarios.find((u) => u.id_usuario === s.id_usuario)?.nombre_completo ?? null } : {}) })) };
     }
   };
 

@@ -76,6 +76,7 @@ FROM (
   UNION ALL SELECT 'reportes.exportar', 'Exportar reportes'
   UNION ALL SELECT 'roles.permisos.configurar', 'Consultar los permisos de roles'
   UNION ALL SELECT 'roles.permisos.modificar', 'Retirar permisos de roles'
+  UNION ALL SELECT 'soporte.asignar', 'Asignar solicitudes de soporte a personal autorizado'
   UNION ALL SELECT 'soporte.atender', 'Responder y resolver solicitudes de soporte'
   UNION ALL SELECT 'soporte.consultar', 'Consultar solicitudes de soporte'
   UNION ALL SELECT 'soporte.datos_cliente', 'Ver el nombre del cliente en soporte'
@@ -97,7 +98,7 @@ JOIN permisos p ON p.codigo IN (
   'inventario.minimo','inventario.perdidas','inventario.registrar','inventario.salida','iva.tarifas.consultar','iva.tarifas.gestionar',
   'pagos.consultar','pagos.datos_cliente','pagos.verificar','pedidos.cancelar','pedidos.confirmar','pedidos.consultar',
   'pedidos.entregar','pedidos.preparar','productos.costo.modificar','productos.crear','reportes.consultar','reportes.exportar',
-  'roles.permisos.configurar','roles.permisos.modificar','soporte.atender','soporte.consultar','soporte.datos_cliente',
+  'roles.permisos.configurar','roles.permisos.modificar','soporte.asignar','soporte.atender','soporte.consultar','soporte.datos_cliente',
   'ventas.anular','ventas.consultar','ventas.costos.consultar','ventas.registrar'
 )
 WHERE r.nombre = 'Administrador'

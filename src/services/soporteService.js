@@ -2,7 +2,7 @@ import { ErrorAdministracion } from './administracionService.js';
 import { esIdentificadorValido } from '../utils/identificador.js';
 import { leerMes } from '../utils/mesCalendario.js';
 
-export const PERMISOS_SOPORTE = Object.freeze({ consultar: 'soporte.consultar', atender: 'soporte.atender', datosCliente: 'soporte.datos_cliente' });
+export const PERMISOS_SOPORTE = Object.freeze({ consultar: 'soporte.consultar', atender: 'soporte.atender', datosCliente: 'soporte.datos_cliente', asignar: 'soporte.asignar' });
 export const ESTADOS_SOPORTE = Object.freeze(['pendiente', 'en_atencion', 'resuelta']);
 export const MAXIMO_ASUNTO = 150;
 export const MAXIMO_DESCRIPCION = 2000;
@@ -14,7 +14,7 @@ const FORMATO_PAGINA = /^[1-9][0-9]{0,8}$/;
 const FORMATO_LIMITE = /^[0-9]{1,3}$/;
 const CONTROL = /\p{Cc}/u;
 const TRANSICIONES = Object.freeze({ pendiente: ['en_atencion'], en_atencion: ['resuelta'], resuelta: [] });
-const OPERACIONES = ['existePedidoPropio', 'listarAdministradoresActivos', 'crearSolicitud', 'bloquearSolicitud', 'actualizarSolicitud', 'crearRespuesta', 'crearNotificaciones', 'listarSolicitudesPropias', 'leerSolicitudPropia', 'leerSolicitudAdmin', 'listarRespuestas', 'listarSolicitudesAdmin'];
+const OPERACIONES = ['existePedidoPropio', 'listarAdministradoresActivos', 'crearSolicitud', 'bloquearSolicitud', 'actualizarSolicitud', 'crearRespuesta', 'crearNotificaciones', 'listarSolicitudesPropias', 'leerSolicitudPropia', 'leerSolicitudAdmin', 'listarRespuestas', 'listarSolicitudesAdmin', 'listarAsignables', 'leerAsignable', 'asignarSolicitud'];
 
 const invalida = () => new ErrorAdministracion(400, 'entrada_invalida');
 const noEncontrado = () => new ErrorAdministracion(404, 'no_encontrado');
@@ -62,6 +62,14 @@ function leerEstadoDestino(cuerpo) {
   const { estado } = leerCuerpoCerrado(cuerpo, ['estado']);
   if (typeof estado !== 'string' || !['en_atencion', 'resuelta'].includes(estado)) throw invalida();
   return estado;
+}
+
+const aAsignado = (id, nombre) => (id === null || id === undefined ? null : { id_usuario: id, nombre_completo: nombre ?? null });
+
+function leerAsignado(cuerpo) {
+  const { id_asignado: idAsignado } = leerCuerpoCerrado(cuerpo, ['id_asignado']);
+  if (!esIdentificadorValido(idAsignado)) throw invalida();
+  return idAsignado;
 }
 
 function leerConsulta(consulta, permitidas) {
@@ -195,7 +203,7 @@ export function crearSoporteService({ repositorio, autorizarPermisos, enTransacc
     await autorizarPermisos(actor, [PERMISOS_SOPORTE.consultar]);
     const conCliente = await tienePermiso(actor, PERMISOS_SOPORTE.datosCliente);
     const { filas, total } = await leer(() => repositorio.listarSolicitudesAdmin({ estado: filtros.estado, ...(filtros.asignada ? { idAsignado: actor.id_usuario } : {}), ...(filtros.periodo === undefined ? {} : { inicio: filtros.periodo.inicio, fin: filtros.periodo.fin }), pagina: filtros.pagina, limite: filtros.limite, conCliente }));
-    return { datos: filas.map((f) => ({ id_solicitud: f.id_solicitud, asunto: f.asunto, estado: f.estado, fecha: f.created_at, id_pedido: f.id_pedido, ...(conCliente ? { cliente: f.cliente ?? null } : {}) })), paginacion: { pagina: filtros.pagina, limite: filtros.limite, total } };
+    return { datos: filas.map((f) => ({ id_solicitud: f.id_solicitud, asunto: f.asunto, estado: f.estado, fecha: f.created_at, id_pedido: f.id_pedido, asignado: aAsignado(f.id_asignado, f.asignado_nombre), ...(conCliente ? { cliente: f.cliente ?? null } : {}) })), paginacion: { pagina: filtros.pagina, limite: filtros.limite, total } };
   }
 
   async function detalleAdmin(actor, idSolicitud) {
@@ -206,7 +214,7 @@ export function crearSoporteService({ repositorio, autorizarPermisos, enTransacc
     const solicitud = await leer(() => repositorio.leerSolicitudAdmin({ idSolicitud, conCliente }));
     if (solicitud === null) throw noEncontrado();
     const respuestas = await leer(() => repositorio.listarRespuestas({ idSolicitud }));
-    return { solicitud: { id_solicitud: solicitud.id_solicitud, asunto: solicitud.asunto, descripcion: solicitud.descripcion, estado: solicitud.estado, id_pedido: solicitud.id_pedido, fecha: solicitud.created_at, actualizada_en: solicitud.updated_at, asignada_a_mi: solicitud.id_asignado === actor.id_usuario, ...(conCliente ? { cliente: solicitud.cliente ?? null } : {}), respuestas: respuestas.map((r) => ({ autor: r.id_usuario === solicitud.id_usuario ? 'Cliente' : 'Atención', mensaje: r.mensaje, fecha: r.fecha })) } };
+    return { solicitud: { id_solicitud: solicitud.id_solicitud, asunto: solicitud.asunto, descripcion: solicitud.descripcion, estado: solicitud.estado, id_pedido: solicitud.id_pedido, fecha: solicitud.created_at, actualizada_en: solicitud.updated_at, asignada_a_mi: solicitud.id_asignado === actor.id_usuario, asignado: aAsignado(solicitud.id_asignado, solicitud.asignado_nombre), ...(conCliente ? { cliente: solicitud.cliente ?? null } : {}), respuestas: respuestas.map((r) => ({ autor: r.id_usuario === solicitud.id_usuario ? 'Cliente' : 'Atención', mensaje: r.mensaje, fecha: r.fecha })) } };
   }
 
   async function responderAdmin(actor, idSolicitud, cuerpo) {
@@ -249,5 +257,33 @@ export function crearSoporteService({ repositorio, autorizarPermisos, enTransacc
     return { solicitud: { id_solicitud: idSolicitud, estado: destino }, idempotente: resultado.idempotente };
   }
 
-  return Object.freeze({ crearSolicitud, listarPropias, detallePropia, responderPropia, listarAdmin, detalleAdmin, responderAdmin, cambiarEstado });
+  async function asignar(actor, idSolicitud, cuerpo) {
+    exigirActor(actor);
+    if (!esIdentificadorValido(idSolicitud)) throw invalida();
+    const destino = leerAsignado(cuerpo);
+    await autorizarPermisos(actor, [PERMISOS_SOPORTE.asignar]);
+    const resultado = await transaccionar(async (t) => {
+      const fecha = instante();
+      const solicitud = await repositorio.bloquearSolicitud(idSolicitud, t);
+      if (solicitud === null) throw noEncontrado();
+      if (solicitud.estado === 'resuelta') throw new ErrorAdministracion(409, 'solicitud_resuelta');
+      if ((await repositorio.leerAsignable(destino, t)) !== true) throw new ErrorAdministracion(422, 'asignado_no_autorizado');
+      if (solicitud.id_asignado === destino) return { idempotente: true, destino };
+      if ((await repositorio.asignarSolicitud({ idSolicitud, idAsignado: destino, estado: solicitud.estado, fecha }, t)) !== 1) throw new ErrorAdministracion(409, 'estado_cambiado');
+      await repositorio.crearNotificaciones([aviso(destino, 'Solicitud de soporte asignada', `Se te asignó la solicitud de soporte ${idSolicitud}`, 'soporte_asignada', fecha)], t);
+      await auditar(actor, 'asignar_solicitud', idSolicitud, { id_asignado_anterior: solicitud.id_asignado, id_asignado_nuevo: destino, estado: solicitud.estado }, fecha, t);
+      return { idempotente: false, destino };
+    });
+    if (!resultado.idempotente) avisarPush('soporte_asignada', [resultado.destino]);
+    return { solicitud: { id_solicitud: idSolicitud, id_asignado: resultado.destino }, idempotente: resultado.idempotente };
+  }
+
+  async function listarAsignables(actor) {
+    exigirActor(actor);
+    await autorizarPermisos(actor, [PERMISOS_SOPORTE.asignar]);
+    const filas = await leer(() => repositorio.listarAsignables());
+    return { datos: filas.map((f) => ({ id_usuario: f.id_usuario, nombre_completo: f.nombre_completo })) };
+  }
+
+  return Object.freeze({ crearSolicitud, listarPropias, detallePropia, responderPropia, listarAdmin, detalleAdmin, responderAdmin, cambiarEstado, asignar, listarAsignables });
 }

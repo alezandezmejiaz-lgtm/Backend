@@ -34,6 +34,8 @@ export function crearSoporteController({ sesionUsuario, sesionAdmin, soporte }) 
     listarAdmin: manejar((req, actor) => soporte.listarAdmin(actor, req.query)),
     detalleAdmin: manejar((req, actor) => soporte.detalleAdmin(actor, req.params.id)),
     responderAdmin: manejar((req, actor) => soporte.responderAdmin(actor, req.params.id, req.body), 201),
-    cambiarEstado: manejar((req, actor) => soporte.cambiarEstado(actor, req.params.id, req.body))
+    cambiarEstado: manejar((req, actor) => soporte.cambiarEstado(actor, req.params.id, req.body)),
+    asignar: manejar((req, actor) => soporte.asignar(actor, req.params.id, req.body)),
+    listarAsignables: manejar((req, actor) => soporte.listarAsignables(actor))
   });
 }

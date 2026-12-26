@@ -193,14 +193,16 @@ test('administración: listado con datos mínimos, nombre del cliente solo con s
   const r = await m.pedir('GET', A, { token });
   assert.deepEqual([r.estado, r.cabeceras.get('cache-control')], [200, 'no-store']);
   assert.deepEqual(r.cuerpo.datos.map((d) => d.id_solicitud), ['3', '4', '2', '1']);
-  assert.deepEqual(r.cuerpo.datos[3], { id_solicitud: '1', asunto: 'Asunto 1', estado: 'pendiente', fecha: '2027-01-10T15:00:00.000Z', id_pedido: '50', cliente: 'Ana Ficticia' });
-  assert.equal(/Descripción secreta|correo|telefono|id_usuario|id_asignado/.test(JSON.stringify(r.cuerpo)), false);
+  assert.deepEqual(r.cuerpo.datos[3], { id_solicitud: '1', asunto: 'Asunto 1', estado: 'pendiente', fecha: '2027-01-10T15:00:00.000Z', id_pedido: '50', asignado: null, cliente: 'Ana Ficticia' });
+  assert.deepEqual(r.cuerpo.datos.filter((d) => d.asignado !== null).map((d) => [d.id_solicitud, d.asignado]), [['4', { id_usuario: '1', nombre_completo: 'Admin Uno' }], ['2', { id_usuario: '1', nombre_completo: 'Admin Uno' }], ['3', { id_usuario: '2', nombre_completo: 'Admin Dos' }]].sort((a, b) => r.cuerpo.datos.findIndex((d) => d.id_solicitud === a[0]) - r.cuerpo.datos.findIndex((d) => d.id_solicitud === b[0])));
+  assert.equal(/Descripción secreta|correo|telefono|id_usuario|id_asignado/.test(JSON.stringify({ ...r.cuerpo, datos: r.cuerpo.datos.map(({ asignado, ...resto }) => resto) })), false);
+  assert.equal(r.cuerpo.datos.every((d) => d.asignado === null || Object.keys(d.asignado).sort().join() === 'id_usuario,nombre_completo'), true);
   assert.deepEqual((await m.pedir('GET', `${A}?estado=en_atencion`, { token })).cuerpo.datos.map((d) => d.id_solicitud), ['4', '2']);
   assert.deepEqual((await m.pedir('GET', `${A}?asignada=mi`, { token })).cuerpo.datos.map((d) => d.id_solicitud), ['4', '2']);
   assert.deepEqual((await m.pedir('GET', `${A}?asignada=mi`, { token: await m.admin('2') })).cuerpo.datos.map((d) => d.id_solicitud), ['3']);
   assert.deepEqual((await m.pedir('GET', `${A}?mes=2027-01`, { token })).cuerpo.datos.map((d) => d.id_solicitud), ['4', '2', '1']);
   assert.deepEqual((await m.pedir('GET', `${A}?mes=2027-02`, { token })).cuerpo.datos.map((d) => d.id_solicitud), ['3']);
-  assert.deepEqual((await m.pedir('GET', `${A}?mes=2027-01&estado=en_atencion&asignada=mi&pagina=1&limite=1`, { token })).cuerpo, { datos: [{ id_solicitud: '4', asunto: 'Asunto 4', estado: 'en_atencion', fecha: '2027-02-01T04:59:59.000Z', id_pedido: null, cliente: 'Ana Ficticia' }], paginacion: { pagina: 1, limite: 1, total: 2 } });
+  assert.deepEqual((await m.pedir('GET', `${A}?mes=2027-01&estado=en_atencion&asignada=mi&pagina=1&limite=1`, { token })).cuerpo, { datos: [{ id_solicitud: '4', asunto: 'Asunto 4', estado: 'en_atencion', fecha: '2027-02-01T04:59:59.000Z', id_pedido: null, asignado: { id_usuario: '1', nombre_completo: 'Admin Uno' }, cliente: 'Ana Ficticia' }], paginacion: { pagina: 1, limite: 1, total: 2 } });
   const sinCliente = await montar(t, { solicitudes: datos, permisos: COMPLETOS.filter((p) => p !== PERMISOS_SOPORTE.datosCliente) });
   const lista = await sinCliente.pedir('GET', A, { token: await sinCliente.admin('1') });
   assert.deepEqual([lista.estado, lista.cuerpo.datos.some((d) => Object.hasOwn(d, 'cliente')), /Ana|Beto/.test(JSON.stringify(lista.cuerpo))], [200, false, false]);
@@ -226,7 +228,7 @@ test('administración: permisos resueltos desde el rol; 400 antes del 403 y sin 
   await m.pedir('POST', `${U}/${id}/respuestas`, { token: usuario, cuerpo: { mensaje: 'Mensaje del cliente' } });
   await m.pedir('POST', `${A}/${id}/respuestas`, { token: await m.admin('2'), cuerpo: { mensaje: 'Mensaje de atención' } });
   const detalle = await m.pedir('GET', `${A}/${id}`, { token: await m.admin('1') });
-  assert.deepEqual(detalle.cuerpo.solicitud, { id_solicitud: id, asunto: 'No llegó mi pedido', descripcion: 'Descripción ficticia del problema.', estado: 'en_atencion', id_pedido: null, fecha: detalle.cuerpo.solicitud.fecha, actualizada_en: detalle.cuerpo.solicitud.actualizada_en, asignada_a_mi: false, cliente: 'Ana Ficticia', respuestas: [{ autor: 'Cliente', mensaje: 'Mensaje del cliente', fecha: detalle.cuerpo.solicitud.respuestas[0].fecha }, { autor: 'Atención', mensaje: 'Mensaje de atención', fecha: detalle.cuerpo.solicitud.respuestas[1].fecha }] });
+  assert.deepEqual(detalle.cuerpo.solicitud, { id_solicitud: id, asunto: 'No llegó mi pedido', descripcion: 'Descripción ficticia del problema.', estado: 'en_atencion', id_pedido: null, fecha: detalle.cuerpo.solicitud.fecha, actualizada_en: detalle.cuerpo.solicitud.actualizada_en, asignada_a_mi: false, asignado: { id_usuario: '2', nombre_completo: 'Admin Dos' }, cliente: 'Ana Ficticia', respuestas: [{ autor: 'Cliente', mensaje: 'Mensaje del cliente', fecha: detalle.cuerpo.solicitud.respuestas[0].fecha }, { autor: 'Atención', mensaje: 'Mensaje de atención', fecha: detalle.cuerpo.solicitud.respuestas[1].fecha }] });
   assert.equal((await m.pedir('GET', `${A}/${id}`, { token: await m.admin('2') })).cuerpo.solicitud.asignada_a_mi, true);
   const sinCliente = await montar(t, { permisos: COMPLETOS.filter((p) => p !== PERMISOS_SOPORTE.datosCliente) });
   const idSin = (await crear(sinCliente, await sinCliente.usuario())).cuerpo.id_solicitud;
@@ -407,7 +409,8 @@ test('repositorio: SQL con parámetros enlazados, titularidad en la consulta, bl
   assert.match(falso.llamadas[11][0], /ORDER BY r\.fecha ASC, r\.id_respuesta ASC LIMIT 500$/);
   const sinCliente = sequelizeFalso([[solicitud]]);
   await crearSoporteRepository({ sequelize: sinCliente }).leerSolicitudAdmin({ idSolicitud: '5' });
-  assert.equal(/nombre_completo|correo|telefono/.test(sinCliente.llamadas[0][0]), false);
+  assert.equal(/u\.nombre_completo|correo|telefono/.test(sinCliente.llamadas[0][0]), false);
+  assert.match(sinCliente.llamadas[0][0], /a\.nombre_completo AS asignado_nombre FROM solicitudes_soporte s LEFT JOIN usuarios u ON u\.id_usuario = s\.id_usuario LEFT JOIN usuarios a ON a\.id_usuario = s\.id_asignado WHERE/);
   const lista = sequelizeFalso([[], [{ total: 0 }]]);
   await crearSoporteRepository({ sequelize: lista }).listarSolicitudesAdmin({ estado: 'en_atencion', idAsignado: '1', inicio: new Date('2027-01-01T05:00:00.000Z'), fin: new Date('2027-02-01T05:00:00.000Z'), pagina: 1, limite: 20, conCliente: false });
   assert.match(lista.llamadas[0][0], /WHERE s\.estado = \$estado AND s\.id_asignado = CAST\(\$idAsignado AS SIGNED\) AND s\.created_at >= \$inicio AND s\.created_at < \$fin ORDER BY/);
