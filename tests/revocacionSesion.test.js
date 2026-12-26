@@ -546,9 +546,9 @@ test('repositorio de identidad: buscarHashPorId enlaza el identificador y distin
 // Categoría ficticia con la forma de las filas que lee el repositorio de listados.
 const CATEGORIA_FICTICIA = Object.freeze({ id_categoria: '1', nombre: 'Licores ficticios', descripcion: null, activo: true });
 // Producto ficticio con su categoría e inventario unidos.
-const PRODUCTO_FICTICIO = Object.freeze({ id_producto: '5', id_categoria: '1', categoria: { nombre: 'Licores ficticios' }, nombre: 'Ron ficticio', precio: '10.50', activo: true, inventario: { stock_actual: 3, stock_minimo: 1 } });
+const PRODUCTO_FICTICIO = Object.freeze({ id_producto: '5', id_categoria: '1', categoria: { nombre: 'Licores ficticios' }, nombre: 'Ron ficticio', descripcion: 'Descripción ficticia', marca: 'Marca ficticia', presentacion: '750 ml', precio: '10.50', activo: true, inventario: { stock_actual: 3, stock_minimo: 1 } });
 // Cuerpo que debe devolver GET /api/admin/catalogo con esos listados.
-const CATALOGO_ESPERADO = Object.freeze({ categorias: [{ id: '1', nombre: 'Licores ficticios', descripcion: '', activo: true }], productos: [{ id: '5', idCategoria: '1', categoria: 'Licores ficticios', nombre: 'Ron ficticio', precio: 10.5, activo: true, stock: 3, minimo: 1 }] });
+const CATALOGO_ESPERADO = Object.freeze({ categorias: [{ id: '1', nombre: 'Licores ficticios', descripcion: '', activo: true }], productos: [{ id: '5', idCategoria: '1', categoria: 'Licores ficticios', nombre: 'Ron ficticio', descripcion: 'Descripción ficticia', marca: 'Marca ficticia', presentacion: '750 ml', precio: 10.5, activo: true, stock: 3, minimo: 1 }] });
 
 // Dobles de repositorios para la composición real.
 function repositoriosDobles({ cuentas, auditorias, consultas }) {

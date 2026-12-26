@@ -78,7 +78,9 @@ export function crearAlmacenProductos({ productos = [], categorias = [], inventa
       return { total: cambios.length, filas: cambios.slice((pagina - 1) * limite, pagina * limite).map((a) => ({ fecha: a.fecha.toISOString(), id_usuario: a.id_usuario === null ? null : String(a.id_usuario), precio_anterior: a.detalle.precio_anterior, precio_nuevo: a.detalle.precio_nuevo })) };
     },
     async listarCategorias() { return bd.categorias.map((c) => ({ id_categoria: c.id_categoria, nombre: c.nombre, descripcion: null, activo: c.activo })); },
-    async listarProductos() { return []; }
+    async listarProductos() {
+      return bd.productos.map((p) => ({ id_producto: p.id_producto, id_categoria: p.id_categoria, nombre: p.nombre, descripcion: p.descripcion, marca: p.marca, presentacion: p.presentacion, precio: p.precio, activo: p.activo, categoria: { nombre: bd.categorias.find((c) => c.id_categoria === p.id_categoria)?.nombre ?? '' }, inventario: bd.inventarios.find((i) => i.id_producto === p.id_producto) === undefined ? null : { stock_actual: 5, stock_minimo: 1 }, costo_adquisicion: '1.00', procedencia: 'Oculta' }));
+    }
   };
 
   const altas = {

@@ -69,7 +69,7 @@ export function crearAdministracionRepository({ categoriaModel, productoModel, i
     cambiarEstadoProducto: (id_producto, activo, updated_at, transaction) => productoModel.update({ activo, updated_at }, { where: { id_producto }, transaction }),
     listarProductos: () => productoModel.findAll({
       // Columnas que muestra el panel.
-      attributes: ['id_producto', 'id_categoria', 'nombre', 'precio', 'activo'],
+      attributes: ['id_producto', 'id_categoria', 'nombre', 'descripcion', 'marca', 'presentacion', 'precio', 'activo'],
       // Une la categoria y el inventario relacionados.
       include: [{ model: categoriaModel, as: 'categoria', attributes: ['nombre'] }, { model: inventarioModel, as: 'inventario', attributes: ['stock_actual', 'stock_minimo'], required: false }],
       // Ordena, limita y devuelve objetos simples anidados.

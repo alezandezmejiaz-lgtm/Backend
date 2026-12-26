@@ -322,3 +322,29 @@ test('repositorio: SQL con parámetros enlazados, bloqueo FOR UPDATE, comprobaci
   const inconsistente = crearAdministracionRepository({ categoriaModel: {}, productoModel: { sequelize: sequelizeFalso([[{ fecha: 'no es fecha', id_usuario: 1, detalle: '{}' }], [{ total: 1 }]]) }, inventarioModel });
   await assert.rejects(inconsistente.listarCambiosPrecio({ idProducto: '1', pagina: 1, limite: 10 }), TypeError);
 });
+
+test('GET /api/admin/catalogo: cada producto incluye descripcion, marca y presentacion (null si no existen), conserva los campos anteriores y no expone costo, procedencia ni imagen', async (t) => {
+  const m = await montar(t, { productos: [...PRODUCTOS, producto('4', { nombre: 'Sin datos', marca: null, descripcion: null, presentacion: null })] });
+  const token = await m.admin();
+  const r = await m.pedir('GET', '/api/admin/catalogo', { token });
+  assert.equal(r.estado, 200);
+  assert.deepEqual(r.cuerpo.productos[0], { id: '1', idCategoria: '1', categoria: 'Vinos', nombre: 'Vino Tinto', descripcion: 'Descripción A', marca: 'Marca A', presentacion: '750 ml', precio: 12.5, activo: true, stock: 5, minimo: 1 });
+  assert.deepEqual(r.cuerpo.productos.at(-1), { id: '4', idCategoria: '1', categoria: 'Vinos', nombre: 'Sin datos', descripcion: null, marca: null, presentacion: null, precio: 12.5, activo: true, stock: 5, minimo: 1 });
+  for (const p of r.cuerpo.productos) assert.deepEqual(Object.keys(p).sort(), ['activo', 'categoria', 'descripcion', 'idCategoria', 'id', 'marca', 'minimo', 'nombre', 'precio', 'presentacion', 'stock'].sort());
+  assert.equal(/costo|procedencia|Oculta|imagen/i.test(JSON.stringify(r.cuerpo)), false);
+  assert.deepEqual(Object.keys(r.cuerpo).sort(), ['categorias', 'productos']);
+  const editado = await m.pedir('PUT', `${RUTA}/1`, { token, cuerpo: { descripcion: 'Nueva descripción', marca: 'Nueva marca', presentacion: '1 L' } });
+  assert.equal(editado.estado, 200);
+  const despues = (await m.pedir('GET', '/api/admin/catalogo', { token })).cuerpo.productos[0];
+  assert.deepEqual([despues.descripcion, despues.marca, despues.presentacion], ['Nueva descripción', 'Nueva marca', '1 L']);
+});
+
+test('repositorio: el listado administrativo selecciona descripcion, marca y presentacion y nunca costo_adquisicion, procedencia ni imagen_url', async () => {
+  const consultas = [];
+  const productoModel = { findAll: async (opciones) => { consultas.push(opciones); return []; } };
+  const repo = crearAdministracionRepository({ categoriaModel: { name: 'categoria' }, productoModel, inventarioModel: { name: 'inventario' } });
+  assert.deepEqual(await repo.listarProductos(), []);
+  assert.deepEqual(consultas[0].attributes, ['id_producto', 'id_categoria', 'nombre', 'descripcion', 'marca', 'presentacion', 'precio', 'activo']);
+  assert.equal(consultas[0].attributes.some((c) => ['costo_adquisicion', 'procedencia', 'imagen_url'].includes(c)), false);
+  assert.deepEqual([consultas[0].limit, consultas[0].raw, consultas[0].nest], [200, true, true]);
+});
