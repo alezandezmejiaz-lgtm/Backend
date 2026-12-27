@@ -4,6 +4,7 @@
 const tokenDe = (req) => /^Bearer ([A-Za-z0-9._-]{20,2000})$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
 // TSK-112: origen por defecto, igual al comportamiento anterior (direccion de la conexion directa).
 import { origenDirecto } from '../utils/origenCliente.js';
+import { RETRY_AFTER_CAMBIO_CORREO } from '../services/cambioCorreoService.js';
 // Estado HTTP de cada resultado del registro.
 const ESTADOS_REGISTRO = Object.freeze({ entrada_invalida: 400, edad_no_permitida: 400, contrasena_debil: 400, correo_duplicado: 409, demasiados_intentos: 429 });
 
@@ -12,7 +13,7 @@ const ESTADOS_RESTABLECIMIENTO = Object.freeze({ entrada_invalida: 400, contrase
 
 // Crea los manejadores de Usuario; "resolverOrigen" es opcional y por defecto usa la direccion de la conexion directa.
 // TSK-118: "restablecimiento" es opcional; sin el no se expone el canje del codigo de restablecimiento.
-export function crearUsuarioController({ registro, sesion, resolverOrigen = origenDirecto, restablecimiento, perfilUsuario, direcciones }) {
+export function crearUsuarioController({ registro, sesion, resolverOrigen = origenDirecto, restablecimiento, perfilUsuario, direcciones, cambioCorreo }) {
   // Direccion del cliente usada por los limitadores (TSK-112: la resuelve la dependencia recibida).
   const origenDe = resolverOrigen;
   // Envuelve un manejador asincrono con la respuesta de error.
@@ -74,6 +75,26 @@ export function crearUsuarioController({ registro, sesion, resolverOrigen = orig
     ...(perfilUsuario === undefined ? {} : {
       cambiarContrasena: manejar(async (req, res) => res.status(200).json(await perfilUsuario.cambiarContrasena(res.locals.usuario, req.body, origenDe(req)))),
       actualizarPerfil: manejar(async (req, res) => res.status(200).json(await perfilUsuario.actualizarPerfil(res.locals.usuario, req.body)))
+    }),
+    ...(cambioCorreo === undefined || perfilUsuario === undefined ? {} : {
+      solicitarCambioCorreo: manejar(async (req, res) => {
+        try {
+          const solicitud = await cambioCorreo.solicitar(res.locals.usuario, req.body);
+          res.status(202).json(solicitud);
+        } catch (error) {
+          if (error?.estado === 429) res.set('Retry-After', String(RETRY_AFTER_CAMBIO_CORREO));
+          throw error;
+        }
+      }),
+      verificarCambioCorreo: manejar(async (req, res) => {
+        try {
+          const resultado = await cambioCorreo.verificar(res.locals.usuario, req.body);
+          res.status(200).json(resultado);
+        } catch (error) {
+          if (error?.estado === 429) res.set('Retry-After', String(RETRY_AFTER_CAMBIO_CORREO));
+          throw error;
+        }
+      })
     }),
     // Inicio de sesion.
     iniciarSesion: manejar(async (req, res) => res.json(await sesion.iniciar(req.body, origenDe(req)))),

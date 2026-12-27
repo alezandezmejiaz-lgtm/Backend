@@ -10,6 +10,10 @@ export function registrarRutasUsuario({ app, express, controlador }) {
     app.put('/api/usuarios/contrasena', controlador.autenticarUsuario, corto, controlador.cambiarContrasena);
     app.patch('/api/usuarios/perfil', controlador.autenticarUsuario, corto, controlador.actualizarPerfil);
   }
+  if (typeof controlador.solicitarCambioCorreo === 'function') {
+    app.post('/api/usuarios/perfil/correo/solicitud', controlador.autenticarUsuario, corto, controlador.solicitarCambioCorreo);
+    app.post('/api/usuarios/perfil/correo/verificacion', controlador.autenticarUsuario, corto, controlador.verificarCambioCorreo);
+  }
   if (typeof controlador.listarDirecciones === 'function') {
     app.get('/api/usuarios/direcciones', controlador.autenticarUsuario, controlador.listarDirecciones);
     app.post('/api/usuarios/direcciones', controlador.autenticarUsuario, corto, controlador.crearDireccion);

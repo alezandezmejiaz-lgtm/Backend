@@ -1,3 +1,5 @@
+import { ErrorPerfilUsuarioRepository } from '../../src/repositories/perfilUsuarioRepository.js';
+
 export function crearAlmacenPerfil({ cuentas, auditorias, fallos = {} }) {
   let cola = Promise.resolve();
   let numero = 0;
@@ -48,6 +50,16 @@ export function crearAlmacenPerfil({ cuentas, auditorias, fallos = {} }) {
       if (c === undefined || c.estado !== 'activo') return 0;
       const previo = { nombre_completo: c.nombre_completo, telefono: c.telefono, updated_at: c.updated_at };
       Object.assign(c, { ...(nombre_completo === undefined ? {} : { nombre_completo }), ...(telefono === undefined ? {} : { telefono }), updated_at: fecha });
+      t.deshacer.push(() => Object.assign(c, previo));
+      return 1;
+    },
+    async actualizarCorreo({ idUsuario, correoAnterior, correoNuevo, fecha }, t) {
+      if (fallos.actualizarCorreo) throw new Error('UPDATE secreto-interno');
+      const c = cuentas.find((x) => x.id_usuario === idUsuario);
+      if (c === undefined || c.estado !== 'activo' || c.correo !== correoAnterior) return 0;
+      if (cuentas.some((x) => x.id_usuario !== idUsuario && x.correo.toLowerCase() === correoNuevo.toLowerCase())) throw new ErrorPerfilUsuarioRepository('correo_duplicado');
+      const previo = { correo: c.correo, updated_at: c.updated_at };
+      Object.assign(c, { correo: correoNuevo, updated_at: fecha });
       t.deshacer.push(() => Object.assign(c, previo));
       return 1;
     }

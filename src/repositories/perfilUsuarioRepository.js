@@ -20,6 +20,14 @@ function clasificar(error, base) {
   return base;
 }
 
+function esCorreoDuplicado(error) {
+  try {
+    return error?.name === 'SequelizeUniqueConstraintError' && Object.keys(error.fields ?? {}).some((campo) => /(^|\.)correo$/.test(campo));
+  } catch {
+    return false;
+  }
+}
+
 const exigirTransaccion = (transaction) => {
   if (transaction === null || typeof transaction !== 'object') throw new ErrorPerfilUsuarioRepository('transaccion_requerida');
 };
@@ -105,5 +113,17 @@ export function crearPerfilUsuarioRepository({ usuarioModel, rolModel } = {}) {
     }
   }
 
-  return Object.freeze({ leerPerfil, leerCuentaBloqueada, actualizarPasswordHash, actualizarPerfil });
+  async function actualizarCorreo({ idUsuario, correoAnterior, correoNuevo, fecha } = {}, transaction) {
+    exigirTransaccion(transaction);
+    if (!esIdentificadorValido(idUsuario) || typeof correoAnterior !== 'string' || correoAnterior === '' || typeof correoNuevo !== 'string' || correoNuevo === '' || !fechaValida(fecha)) throw new ErrorPerfilUsuarioRepository('entrada_invalida');
+    try {
+      const [afectadas] = await usuarioModel.update({ correo: correoNuevo, updated_at: fecha }, { where: { id_usuario: idUsuario, correo: correoAnterior, estado: 'activo' }, transaction, logging: false });
+      if (afectadas !== 0 && afectadas !== 1) throw new TypeError('Respuesta inesperada.');
+      return afectadas;
+    } catch (error) {
+      throw new ErrorPerfilUsuarioRepository(esCorreoDuplicado(error) ? 'correo_duplicado' : clasificar(error, 'escritura_fallida'));
+    }
+  }
+
+  return Object.freeze({ leerPerfil, leerCuentaBloqueada, actualizarPasswordHash, actualizarPerfil, actualizarCorreo });
 }

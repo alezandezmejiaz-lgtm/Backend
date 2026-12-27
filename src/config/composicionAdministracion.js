@@ -62,6 +62,9 @@ import { crearVerificacionEdadService } from '../services/verificacionEdadServic
 import { crearRestablecimientoService } from '../services/restablecimientoService.js';
 import { crearCuentasAdminService } from '../services/cuentasAdminService.js';
 import { crearPerfilUsuarioService } from '../services/perfilUsuarioService.js';
+import { crearCambioCorreoService } from '../services/cambioCorreoService.js';
+import { crearEnviadorCorreo, leerConfiguracionCorreo } from './correoConfiguracion.js';
+import { crearSolicitudCorreo } from '../utils/solicitudCorreoToken.js';
 import { crearInventarioService } from '../services/inventarioService.js';
 import { leerCoberturaDeEntorno } from '../services/coberturaService.js';
 import { crearDireccionesService } from '../services/direccionesService.js';
@@ -144,7 +147,7 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 // TSK-118: "repositorios.restablecimiento" es opcional (leerCuentaParaRestablecer, leerUltimaEmision y actualizarPasswordHash); con el se registran OP7 (POST /api/admin/cuentas/:id/codigo-restablecimiento, permiso cuentas.acceso.restablecer) y OP8 (POST /api/usuarios/restablecimiento) y "entorno" debe traer RESTABLECIMIENTO_CLAVE (minimo 32 caracteres Unicode, distinta de las demas claves); sin el repositorio las rutas no existen y la clave no se exige.
 // TSK-118: "restablecimiento" (parametro) es opcional y solo sustituye el reloj (ahoraSegundos) y el generador del nonce en pruebas.
 // TSK-114: "entorno" debe traer REVOCACION_CLAVE (minimo 32 caracteres Unicode); sin ella la composicion falla cerrada. "repositorios.identidades" debe exponer buscarHashPorId y "repositorios.altas" existeSesionCerrada.
-export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, asistentes, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, restablecimiento: opcionesRestablecimiento, ventas: opcionesVentas, presupuestoAsistentes, push, soporte: opcionesSoporte, origenesCors = ORIGENES_CORS_PREDETERMINADOS, entorno = process.env }) {
+export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, asistentes, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, restablecimiento: opcionesRestablecimiento, ventas: opcionesVentas, presupuestoAsistentes, push, soporte: opcionesSoporte, correo: opcionesCorreo, origenesCors = ORIGENES_CORS_PREDETERMINADOS, entorno = process.env }) {
   if (!Array.isArray(origenesCors) || origenesCors.length < 1 || !origenesCors.every((origen) => typeof origen === 'string' && FORMATO_ORIGEN_CORS.test(origen))) throw new TypeError('Los origenes CORS deben ser una lista de origenes explicitos sin comodines.');
   // TSK-112: falla cerrada; sin CONFIAR_CLOUDFLARE='true' el origen es siempre la conexion directa y las cabeceras no se leen.
   const resolverOrigen = crearResolvedorOrigen(leerConfiguracionProxy(entorno));
@@ -193,6 +196,27 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   // TSK-116: servicio de verificacion de edad presencial; solo existe si se entregaron sus lecturas, y su escritura usa la auditoria y la transaccion de la composicion.
   const verificacionEdad = repositorios.edad === undefined ? undefined : crearVerificacionEdadService({ repositorio: repositorios.edad, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   const servicioPerfilUsuario = repositorios.perfilUsuario === undefined ? undefined : crearPerfilUsuarioService({ repositorio: repositorios.perfilUsuario, identidadRepository: repositorios.identidades, verificarContrasena, generarHash, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t), limitador: limitadorUsuario });
+  const servicioCambioCorreo = typeof repositorios.perfilUsuario?.actualizarCorreo !== 'function' ? undefined : (() => {
+    const ahoraSegundosCorreo = opcionesCorreo?.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000));
+    let claveCorreo;
+    try {
+      claveCorreo = leerClaveRestablecimiento(entorno);
+    } catch {
+      claveCorreo = undefined;
+    }
+    return crearCambioCorreoService({
+      repositorio: repositorios.perfilUsuario,
+      identidadRepository: repositorios.identidades,
+      verificarContrasena,
+      enTransaccion,
+      crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t),
+      limitador: crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 3, maximoFallosPorCuentaYOrigen: 3, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 }),
+      enviador: crearEnviadorCorreo({ configuracion: leerConfiguracionCorreo(entorno), crearTransporte: opcionesCorreo?.crearTransporte }),
+      solicitudes: claveCorreo === undefined ? undefined : crearSolicitudCorreo({ clave: claveCorreo, ahoraSegundos: ahoraSegundosCorreo }),
+      generarCodigo: opcionesCorreo?.generarCodigo,
+      ahoraSegundos: ahoraSegundosCorreo
+    });
+  })();
   const limitadorReautenticacionAdmin = repositorios.cuentasAdmin === undefined && repositorios.restablecimiento === undefined ? undefined : crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 5, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   const servicioCuentasAdmin = repositorios.cuentasAdmin === undefined ? undefined : crearCuentasAdminService({ repositorio: repositorios.cuentasAdmin, autorizarPermisos: sesion.autorizarPermisos, identidadRepository: repositorios.identidades, verificarContrasena, generarHash, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t), limitadorReautenticacion: limitadorReautenticacionAdmin, ...(push?.configurado && typeof push.desvincularUsuario === 'function' ? { desvincularPush: push.desvincularUsuario } : {}) });
   const servicioDirecciones = repositorios.direcciones === undefined ? undefined : crearDireccionesService({ repositorio: repositorios.direcciones, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
@@ -328,7 +352,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   // Rutas del panel.
   registrarRutasAdministracion({ app, express, controlador: crearAdministracionController({ sesion, administracion, resolverOrigen, verificacionEdad, restablecimiento: servicioRestablecimiento, cuentasAdmin: servicioCuentasAdmin, inventario: servicioInventario, configuracion: servicioConfiguracion, clientes: servicioClientes, reportes: servicioReportes }) });
   // Rutas de registro y sesion de Usuario; TSK-118: incluye el canje publico del codigo si hay servicio de restablecimiento.
-  registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento, perfilUsuario: servicioPerfilUsuario, direcciones: servicioDirecciones }) });
+  registrarRutasUsuario({ app, express, controlador: crearUsuarioController({ registro, sesion: sesionUsuario, resolverOrigen, restablecimiento: servicioRestablecimiento, perfilUsuario: servicioPerfilUsuario, direcciones: servicioDirecciones, cambioCorreo: servicioCambioCorreo }) });
   if (servicioSoporte !== undefined) registrarRutasSoporte({ app, express, controlador: crearSoporteController({ sesionUsuario, sesionAdmin: sesion, soporte: servicioSoporte }) });
   if (servicioVentas !== undefined) registrarRutasVentas({ app, express, controlador: crearVentasController({ sesion, ventas: servicioVentas }) });
   if (servicioGastos !== undefined) registrarRutasGastos({ app, express, controlador: crearGastosController({ sesion, gastos: servicioGastos }) });

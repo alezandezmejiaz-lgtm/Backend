@@ -32,6 +32,10 @@ export function esTextoDeColumna(valor, maximo) {
   return valor.trim() !== '' && Array.from(valor).length <= maximo;
 }
 
+export function esCorreoValido(correo) {
+  return esTextoDeColumna(correo, MAXIMO_CORREO) && FORMATO_CORREO.test(correo);
+}
+
 // Decide si valor es un día existente del calendario, escrito AAAA-MM-DD, que una columna DATE admite.
 function esFechaReal(valor) {
   // Descarta otras formas y años anteriores a 1000, el límite inferior documentado de DATE en MySQL.

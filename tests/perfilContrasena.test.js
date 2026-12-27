@@ -365,7 +365,7 @@ test('repositorio: exige modelos, lee la cuenta con bloqueo FOR UPDATE y bind, y
   for (const modelos of [undefined, {}, { usuarioModel: modeloDoble(null) }, { usuarioModel: { findOne() {}, update() {} }, rolModel: {} }]) assert.throws(() => crearPerfilUsuarioRepository(modelos), { name: 'TypeError', message: 'Modelos de perfil incompletos.' });
   const usuarioModel = modeloDoble({ id_usuario: '2', estado: 'activo', nombre_completo: 'N', telefono: null, password_hash: 'h', rol: { nombre: 'Usuario' } });
   const repositorio = crearPerfilUsuarioRepository({ usuarioModel, rolModel: {} });
-  assert.deepEqual(Object.keys(repositorio).sort(), ['actualizarPasswordHash', 'actualizarPerfil', 'leerCuentaBloqueada', 'leerPerfil']);
+  assert.deepEqual(Object.keys(repositorio).sort(), ['actualizarCorreo', 'actualizarPasswordHash', 'actualizarPerfil', 'leerCuentaBloqueada', 'leerPerfil']);
   const transaction = { LOCK: { UPDATE: 'UPDATE' } };
   assert.deepEqual(await repositorio.leerCuentaBloqueada('2', transaction), { id_usuario: '2', rol: 'Usuario', estado: 'activo', nombre_completo: 'N', telefono: null, password_hash: 'h' });
   const consulta = usuarioModel.opciones[0];
