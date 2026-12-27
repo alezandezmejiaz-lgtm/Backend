@@ -73,7 +73,7 @@ test('el arranque real construye con los modelos Sequelize los repositorios de e
     assert.equal(funciones(repositorios.ventas, ['leerConfiguracionNegocio', 'leerProductoParaVenta', 'existeVentaDePedido', 'leerLineasPedido', 'crearVenta', 'crearDetalles', 'crearPago', 'leerVenta', 'listarVentas', 'bloquearVenta', 'leerLineasVenta', 'anularVenta']), true);
     assert.equal(funciones(repositorios.inventario, ['leerCostoProducto', 'crearPerdidaValorada', 'listarPerdidas']), true);
     assert.equal(funciones(repositorios.ivaCostos, ['listarTarifas', 'leerTarifaVigente', 'crearTarifa', 'bloquearProducto', 'actualizarCostoProducto']), true);
-    assert.equal(funciones(repositorios.notificaciones, ['listar', 'leerPropia', 'marcarLeida', 'marcarTodas']), true);
+    assert.equal(funciones(repositorios.notificaciones, ['listar', 'leerPropia', 'marcarLeida', 'marcarTodas', 'eliminarPropia']), true);
     assert.equal(funciones(repositorios.verificacionPagos, ['listarEnVerificacion', 'leerDetalle', 'leerComprobantePorPago', 'leerComprobanteDePedido', 'leerPago', 'bloquearPago', 'decidirPago']), true);
   } finally {
     await sequelize.close();

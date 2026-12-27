@@ -35,7 +35,7 @@ function datosIniciales() {
 }
 
 function crearAlmacen({ filas = datosIniciales(), fallos = {} } = {}) {
-  const contadores = { lecturas: 0, escrituras: 0 };
+  const contadores = { lecturas: 0, escrituras: 0, eliminaciones: 0 };
   const programado = (nombre) => {
     const cola = fallos[nombre];
     if (Array.isArray(cola) && cola.length > 0) {
@@ -73,6 +73,14 @@ function crearAlmacen({ filas = datosIniciales(), fallos = {} } = {}) {
       for (const f of pendientes) Object.assign(f, { leida: true, updated_at: fecha });
       contadores.escrituras += pendientes.length > 0 ? 1 : 0;
       return pendientes.length;
+    },
+    async eliminarPropia({ idUsuario, idNotificacion }) {
+      programado('eliminacion');
+      const indice = filas.findIndex((x) => x.id_notificacion === idNotificacion && x.id_usuario === idUsuario);
+      if (indice === -1) return 0;
+      filas.splice(indice, 1);
+      contadores.eliminaciones += 1;
+      return 1;
     }
   };
   return { repositorio, filas, contadores };
@@ -116,11 +124,11 @@ const resumen = ({ estado, cuerpo }) => [estado, cuerpo];
 const error = (estado, codigo) => [estado, { error: codigo }];
 const ids = (r) => r.cuerpo.datos.map((d) => d.id_notificacion);
 
-test('sin repositorios.notificaciones las seis rutas no existen', async (t) => {
+test('sin repositorios.notificaciones las siete rutas no existen', async (t) => {
   const { pedir, usuario, admin } = await montar(t, { conServicio: false });
   const tokenU = await usuario();
   const tokenA = await admin();
-  for (const [metodo, ruta, token] of [['GET', '/api/notificaciones', tokenU], ['POST', '/api/notificaciones/lectura', tokenU], ['POST', '/api/notificaciones/6/lectura', tokenU], ['GET', '/api/admin/notificaciones', tokenA], ['POST', '/api/admin/notificaciones/lectura', tokenA], ['POST', '/api/admin/notificaciones/9/lectura', tokenA]]) assert.deepEqual(resumen(await pedir(metodo, ruta, { token })), error(404, 'no_encontrado'), `${metodo} ${ruta}`);
+  for (const [metodo, ruta, token] of [['GET', '/api/notificaciones', tokenU], ['POST', '/api/notificaciones/lectura', tokenU], ['POST', '/api/notificaciones/6/lectura', tokenU], ['DELETE', '/api/notificaciones/6', tokenU], ['GET', '/api/admin/notificaciones', tokenA], ['POST', '/api/admin/notificaciones/lectura', tokenA], ['POST', '/api/admin/notificaciones/9/lectura', tokenA]]) assert.deepEqual(resumen(await pedir(metodo, ruta, { token })), error(404, 'no_encontrado'), `${metodo} ${ruta}`);
 });
 
 test('401 sesion_no_valida sin credencial, con token inválido, con la sesión del otro rol o de cuenta inactiva, sin tocar datos', async (t) => {
@@ -128,7 +136,7 @@ test('401 sesion_no_valida sin credencial, con token inválido, con la sesión d
   const tokenU = await usuario();
   const tokenA = await admin();
   const antes = JSON.stringify(almacen.filas);
-  const usuarioRutas = [['GET', '/api/notificaciones'], ['POST', '/api/notificaciones/lectura'], ['POST', '/api/notificaciones/6/lectura']];
+  const usuarioRutas = [['GET', '/api/notificaciones'], ['POST', '/api/notificaciones/lectura'], ['POST', '/api/notificaciones/6/lectura'], ['DELETE', '/api/notificaciones/6']];
   const adminRutas = [['GET', '/api/admin/notificaciones'], ['POST', '/api/admin/notificaciones/lectura'], ['POST', '/api/admin/notificaciones/9/lectura']];
   for (const token of [undefined, 'a'.repeat(40), tokenA]) for (const [metodo, ruta] of usuarioRutas) assert.deepEqual(resumen(await pedir(metodo, ruta, { token })), error(401, 'sesion_no_valida'), `${metodo} ${ruta}`);
   for (const token of [undefined, 'a'.repeat(40), tokenU]) for (const [metodo, ruta] of adminRutas) assert.deepEqual(resumen(await pedir(metodo, ruta, { token })), error(401, 'sesion_no_valida'), `${metodo} ${ruta}`);
@@ -237,10 +245,81 @@ test('Administrador: bandeja propia sin permiso adicional, separada de la de otr
   assert.deepEqual(almacen.filas.filter((f) => !f.leida && ['7', '8'].includes(f.id_usuario)).length, 6);
 });
 
-test('CORS: /api/notificaciones admite GET y POST solo desde el origen de la app, sin credenciales; las rutas administrativas no llevan CORS', async (t) => {
+test('eliminar una notificación propia: 200 {eliminada:true} con no-store, la quita de la lista y el contador de no leídas refleja la eliminación', async (t) => {
+  const { pedir, usuario, almacen } = await montar(t);
+  const token = await usuario();
+  const antes = await pedir('GET', '/api/notificaciones', { token });
+  assert.deepEqual([antes.cuerpo.paginacion.total, antes.cuerpo.no_leidas], [6, 4]);
+  const r = await pedir('DELETE', '/api/notificaciones/3', { token });
+  assert.deepEqual([r.estado, r.cuerpo, r.cabeceras.get('cache-control'), r.cabeceras.get('x-content-type-options')], [200, { eliminada: true }, 'no-store', 'nosniff']);
+  assert.equal(almacen.contadores.eliminaciones, 1);
+  const despues = await pedir('GET', '/api/notificaciones', { token });
+  assert.deepEqual([ids(despues), despues.cuerpo.paginacion.total, despues.cuerpo.no_leidas], [['6', '4', '2', '1', '5'], 5, 3]);
+  const leida = await pedir('DELETE', '/api/notificaciones/2', { token });
+  assert.equal(leida.estado, 200);
+  const sinLeer = await pedir('GET', '/api/notificaciones', { token });
+  assert.deepEqual([sinLeer.cuerpo.paginacion.total, sinLeer.cuerpo.no_leidas], [4, 3]);
+});
+
+test('eliminar es idempotente: repetir el DELETE responde 404 no_encontrado sin error de servidor y sin nueva eliminación', async (t) => {
+  const { pedir, usuario, almacen } = await montar(t);
+  const token = await usuario();
+  assert.equal((await pedir('DELETE', '/api/notificaciones/1', { token })).estado, 200);
+  const repetida = await pedir('DELETE', '/api/notificaciones/1', { token });
+  assert.deepEqual([resumen(repetida), repetida.cabeceras.get('cache-control')], [error(404, 'no_encontrado'), 'no-store']);
+  assert.equal(almacen.contadores.eliminaciones, 1);
+});
+
+test('eliminar: una notificación ajena, de otro rol o inexistente responde 404 igual y no elimina nada aunque el id exista', async (t) => {
+  const { pedir, usuario, almacen } = await montar(t);
+  const token = await usuario();
+  const antes = JSON.stringify(almacen.filas);
+  const respuestas = [];
+  for (const id of ['7', '8', '9', '11', '999']) respuestas.push(resumen(await pedir('DELETE', `/api/notificaciones/${id}`, { token })));
+  assert.deepEqual(respuestas, Array.from({ length: 5 }, () => error(404, 'no_encontrado')));
+  assert.deepEqual([JSON.stringify(almacen.filas), almacen.contadores.eliminaciones], [antes, 0]);
+  const otro = await pedir('GET', '/api/notificaciones', { token: await usuario('8') });
+  assert.deepEqual([ids(otro), otro.cuerpo.no_leidas], [['8', '7'], 2]);
+});
+
+test('eliminar: identificador mal formado 400 entrada_invalida sin tocar datos; titular tomado solo del JWT, nunca del cuerpo ni de la consulta', async (t) => {
+  const { pedir, usuario, almacen } = await montar(t);
+  const token = await usuario();
+  const antes = JSON.stringify(almacen.filas);
+  for (const id of ['abc', '0', '01', '-1', '1.5', '12345678901234567890']) assert.deepEqual(resumen(await pedir('DELETE', `/api/notificaciones/${id}`, { token })), error(400, 'entrada_invalida'), id);
+  assert.deepEqual([JSON.stringify(almacen.filas), almacen.contadores.eliminaciones], [antes, 0]);
+  const forzado = await pedir('DELETE', '/api/notificaciones/7?id_usuario=8', { token, cuerpo: { id_usuario: '8' } });
+  assert.deepEqual([resumen(forzado), almacen.contadores.eliminaciones], [error(404, 'no_encontrado'), 0]);
+});
+
+test('eliminar: sin sesión 401, con sesión de Administrador 401 y un fallo del repositorio responde 503 sin detalles; un interbloqueo se reintenta', async (t) => {
+  const { pedir, usuario, admin, almacen } = await montar(t);
+  const antes = JSON.stringify(almacen.filas);
+  for (const token of [undefined, 'a'.repeat(40), await admin()]) assert.deepEqual(resumen(await pedir('DELETE', '/api/notificaciones/6', { token })), error(401, 'sesion_no_valida'));
+  assert.deepEqual([JSON.stringify(almacen.filas), almacen.contadores.eliminaciones], [antes, 0]);
+  const falla = await montar(t, { almacen: crearAlmacen({ fallos: { eliminacion: [new Error('DELETE secreto')] } }) });
+  const roto = await falla.pedir('DELETE', '/api/notificaciones/6', { token: await falla.usuario() });
+  assert.deepEqual([roto.estado, roto.cuerpo, JSON.stringify(roto.cuerpo).includes('secreto')], [503, { error: 'no_disponible' }, false]);
+  const dos = await montar(t, { almacen: crearAlmacen({ fallos: { eliminacion: [new ErrorNotificacionesRepository('interbloqueo'), new ErrorNotificacionesRepository('espera_bloqueo'), null] } }) });
+  assert.deepEqual((await dos.pedir('DELETE', '/api/notificaciones/6', { token: await dos.usuario() })).cuerpo, { eliminada: true });
+  const tres = await montar(t, { almacen: crearAlmacen({ fallos: { eliminacion: Array.from({ length: 3 }, () => new ErrorNotificacionesRepository('interbloqueo')) } }) });
+  assert.deepEqual(resumen(await tres.pedir('DELETE', '/api/notificaciones/6', { token: await tres.usuario() })), error(503, 'no_disponible'));
+});
+
+test('eliminar: el servicio rechaza titular inválido, id inválido y conteos inconsistentes del repositorio', async () => {
+  const almacen = crearAlmacen();
+  const servicio = crearNotificacionesService({ repositorio: almacen.repositorio });
+  for (const titular of [undefined, '', '07', 7, null]) await assert.rejects(servicio.eliminar(titular, '1'), { estado: 401, codigo: 'sesion_no_valida' });
+  for (const id of [undefined, '', '01', 'x', 3]) await assert.rejects(servicio.eliminar('7', id), { estado: 400, codigo: 'entrada_invalida' });
+  assert.equal(almacen.contadores.eliminaciones, 0);
+  for (const conteo of [-1, 1.5, Number.NaN]) await assert.rejects(crearNotificacionesService({ repositorio: { ...almacen.repositorio, eliminarPropia: async () => conteo } }).eliminar('7', '1'), { estado: 503, codigo: 'no_disponible' });
+  assert.deepEqual(await servicio.eliminar('7', '1'), { eliminada: true });
+});
+
+test('CORS: /api/notificaciones admite GET, POST y DELETE solo desde el origen de la app, sin credenciales; las rutas administrativas no llevan CORS', async (t) => {
   const { pedir } = await montar(t);
   const ok = await pedir('OPTIONS', '/api/notificaciones', { origen: 'https://localhost' });
-  assert.deepEqual([ok.estado, ok.cabeceras.get('access-control-allow-origin'), ok.cabeceras.get('access-control-allow-methods'), ok.cabeceras.get('access-control-allow-headers'), ok.cabeceras.get('access-control-allow-credentials')], [204, 'https://localhost', 'GET,POST', 'Content-Type, Authorization', null]);
+  assert.deepEqual([ok.estado, ok.cabeceras.get('access-control-allow-origin'), ok.cabeceras.get('access-control-allow-methods'), ok.cabeceras.get('access-control-allow-headers'), ok.cabeceras.get('access-control-allow-credentials')], [204, 'https://localhost', 'GET,POST,DELETE', 'Content-Type, Authorization', null]);
   const otro = await pedir('OPTIONS', '/api/notificaciones/5/lectura', { origen: 'https://otro.example.test' });
   assert.equal(otro.cabeceras.get('access-control-allow-origin'), null);
   const admin = await pedir('GET', '/api/admin/notificaciones', { origen: 'https://localhost' });
@@ -291,6 +370,16 @@ test('repositorio: consultas con parámetros enlazados, UPDATE condicionado por 
   await assert.rejects(repo.marcarLeida({ idUsuario: '7', idNotificacion: '03', fecha }), { codigo: 'entrada_invalida' });
   await assert.rejects(repo.marcarLeida({ idUsuario: '7', idNotificacion: '3', fecha: 'hoy' }), { codigo: 'entrada_invalida' });
   await assert.rejects(repo.marcarTodas({ idUsuario: '7' }), { codigo: 'entrada_invalida' });
+  const borrado = [];
+  const eliminador = crearNotificacionesRepository({ sequelize: { query: async (sql, opciones) => { borrado.push([sql, opciones]); return 1; } } });
+  assert.equal(await eliminador.eliminarPropia({ idUsuario: '7', idNotificacion: '3' }), 1);
+  assert.match(borrado[0][0], /^DELETE FROM notificaciones WHERE id_notificacion = CAST\(\$idNotificacion AS SIGNED\) AND id_usuario = CAST\(\$idUsuario AS SIGNED\)$/);
+  assert.deepEqual([borrado[0][1].bind, borrado[0][1].type], [{ idUsuario: '7', idNotificacion: '3' }, 'BULKDELETE']);
+  assert.equal(/'7'|'3'/.test(borrado[0][0]), false);
+  await assert.rejects(eliminador.eliminarPropia({ idUsuario: '07', idNotificacion: '3' }), { codigo: 'entrada_invalida' });
+  await assert.rejects(eliminador.eliminarPropia({ idUsuario: '7', idNotificacion: '03' }), { codigo: 'entrada_invalida' });
+  await assert.rejects(eliminador.eliminarPropia(), { codigo: 'entrada_invalida' });
+  await assert.rejects(crearNotificacionesRepository({ sequelize: { query: async () => { throw Object.assign(new Error('DELETE secreto'), { original: { errno: 1213 } }); } } }).eliminarPropia({ idUsuario: '7', idNotificacion: '3' }), (e) => e.codigo === 'interbloqueo' && !e.message.includes('secreto'));
   const fila = { id_notificacion: 4, titulo: 'T', mensaje: 'M', tipo: null, leida: 1, fecha };
   const lector = crearNotificacionesRepository({ sequelize: { query: async () => [fila] } });
   assert.deepEqual(await lector.leerPropia({ idUsuario: '7', idNotificacion: '4' }), { id_notificacion: '4', titulo: 'T', mensaje: 'M', tipo: null, leida: true, fecha: fecha.toISOString() });

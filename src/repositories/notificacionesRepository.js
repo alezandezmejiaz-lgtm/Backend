@@ -86,5 +86,11 @@ export function crearNotificacionesRepository({ sequelize } = {}) {
     return ejecutar(async () => Number(await consultar('UPDATE notificaciones SET leida = 1, updated_at = $fecha WHERE id_usuario = CAST($idUsuario AS SIGNED) AND leida = 0', { idUsuario, fecha }, 'BULKUPDATE')), 'escritura_fallida');
   }
 
-  return Object.freeze({ listar, leerPropia, marcarLeida, marcarTodas });
+  async function eliminarPropia({ idUsuario, idNotificacion } = {}) {
+    exigirIdentificador(idUsuario);
+    exigirIdentificador(idNotificacion);
+    return ejecutar(async () => Number(await consultar('DELETE FROM notificaciones WHERE id_notificacion = CAST($idNotificacion AS SIGNED) AND id_usuario = CAST($idUsuario AS SIGNED)', { idUsuario, idNotificacion }, 'BULKDELETE')), 'escritura_fallida');
+  }
+
+  return Object.freeze({ listar, leerPropia, marcarLeida, marcarTodas, eliminarPropia });
 }

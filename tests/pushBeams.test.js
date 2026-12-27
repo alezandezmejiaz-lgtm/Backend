@@ -136,7 +136,7 @@ async function montar(t, { conPush = true, configurado = true, permisos = [...PE
     permisos: { codigosDeRol: async () => permisos },
     altas: { crearAuditoria: async () => {}, existeSesionCerrada: sinCierresDoble },
     listados: {},
-    notificaciones: { listar: async () => ({ filas: [], total: 0 }), leerPropia: async () => null, marcarLeida: async () => 0, marcarTodas: async () => 0 }
+    notificaciones: { listar: async () => ({ filas: [], total: 0 }), leerPropia: async () => null, marcarLeida: async () => 0, marcarTodas: async () => 0, eliminarPropia: async () => 0 }
   };
   const push = crearPushBeams(configurado ? { instanceId: INSTANCIA, secretKey: CLAVE_BEAMS } : {});
   const app = await componerServidorLocal({ express, repositorios, catalogoService: {}, ...(conPush ? { push } : {}), enTransaccion: (trabajo) => trabajo({}), almacen: { carpeta: '.' }, entorno: ENTORNO_REVOCACION });
@@ -185,7 +185,7 @@ test('sin credenciales las dos rutas responden 503 push_no_configurado sin cach√
   for (const token of [undefined, 'a'.repeat(40)]) for (const ruta of [RUTA_USUARIO, RUTA_ADMIN]) assert.deepEqual(resumen(await m.pedir('GET', ruta, { token })), error(401, 'sesion_no_valida'), ruta);
   assert.equal([401, 403].includes((await m.pedir('GET', RUTA_USUARIO, { token: admin })).estado), true);
   assert.deepEqual(resumen(await m.pedir('GET', RUTA_ADMIN, { token: usuario })), error(401, 'sesion_no_valida'));
-  for (const metodo of ['POST', 'PUT', 'PATCH', 'DELETE']) for (const ruta of [RUTA_USUARIO, RUTA_ADMIN]) assert.equal((await m.pedir(metodo, ruta, { token: ruta === RUTA_ADMIN ? admin : usuario, cuerpo: {} })).estado, 404, `${metodo} ${ruta}`);
+  for (const metodo of ['POST', 'PUT', 'PATCH', 'DELETE']) for (const ruta of [RUTA_USUARIO, RUTA_ADMIN]) assert.equal((await m.pedir(metodo, ruta, { token: ruta === RUTA_ADMIN ? admin : usuario, cuerpo: {} })).estado, metodo === 'DELETE' && ruta === RUTA_USUARIO ? 400 : 404, `${metodo} ${ruta}`);
   assert.equal((await m.pedir('GET', '/api/notificaciones', { token: usuario })).estado, 200);
 });
 

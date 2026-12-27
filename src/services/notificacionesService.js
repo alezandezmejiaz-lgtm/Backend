@@ -9,7 +9,7 @@ const FORMATO_PAGINA = /^[1-9][0-9]{0,5}$/;
 const FORMATO_LIMITE = /^[1-9][0-9]{0,2}$/;
 const PAGINA_MAXIMA = 100000;
 const PARAMETROS = ['pagina', 'limite', 'leida'];
-const OPERACIONES = ['listar', 'leerPropia', 'marcarLeida', 'marcarTodas'];
+const OPERACIONES = ['listar', 'leerPropia', 'marcarLeida', 'marcarTodas', 'eliminarPropia'];
 
 const invalida = () => new ErrorAdministracion(400, 'entrada_invalida');
 const noDisponible = () => new ErrorAdministracion(503, 'no_disponible');
@@ -96,5 +96,14 @@ export function crearNotificacionesService({ repositorio, ahora = () => new Date
     return { actualizadas };
   }
 
-  return Object.freeze({ listar, marcarLeida, marcarTodas });
+  async function eliminar(idUsuario, idNotificacion) {
+    exigirTitular(idUsuario);
+    if (!esIdentificadorValido(idNotificacion)) throw invalida();
+    const eliminadas = await operar(() => repositorio.eliminarPropia({ idUsuario, idNotificacion }));
+    if (!Number.isSafeInteger(eliminadas) || eliminadas < 0) throw noDisponible();
+    if (eliminadas === 0) throw noEncontrada();
+    return { eliminada: true };
+  }
+
+  return Object.freeze({ listar, marcarLeida, marcarTodas, eliminar });
 }
