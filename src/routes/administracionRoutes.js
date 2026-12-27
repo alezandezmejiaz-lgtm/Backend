@@ -12,6 +12,8 @@ export function registrarRutasAdministracion({ app, express, controlador }) {
   app.get('/api/admin/catalogo', controlador.exigirAdministrador, controlador.consultar);
   // Alta protegida de categoria; se autoriza antes de leer el cuerpo.
   app.post('/api/admin/categorias', controlador.exigirAdministrador, corto, controlador.crearCategoria);
+  app.patch('/api/admin/categorias/:id', controlador.exigirAdministrador, express.json({ limit: '256kb' }), controlador.editarCategoria);
+  app.delete('/api/admin/categorias/:id', controlador.exigirAdministrador, controlador.eliminarCategoria);
   // Alta protegida de producto.
   app.post('/api/admin/productos', controlador.exigirAdministrador, conImagen, controlador.crearProducto);
   // Activa o desactiva un producto; exige sesion de Administrador antes de leer el cuerpo (RF-127).

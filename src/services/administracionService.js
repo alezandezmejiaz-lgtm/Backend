@@ -72,6 +72,30 @@ function leerEdicion(entrada) {
   return datos;
 }
 
+const CAMPOS_CATEGORIA = Object.freeze(['nombre', 'descripcion', 'activo']);
+const MAXIMO_DESCRIPCION_CATEGORIA = 65535;
+
+function leerCategoria(entrada) {
+  if (entrada === null || typeof entrada !== 'object' || Array.isArray(entrada)) throw invalida();
+  const prototipo = Object.getPrototypeOf(entrada);
+  if (prototipo !== Object.prototype && prototipo !== null) throw invalida();
+  const claves = Reflect.ownKeys(entrada);
+  if (claves.length < 1 || !claves.every((clave) => CAMPOS_CATEGORIA.includes(clave))) throw invalida();
+  const datos = {};
+  if (claves.includes('nombre')) datos.nombre = texto(entrada.nombre, 100);
+  if (claves.includes('descripcion')) {
+    if (entrada.descripcion !== null && typeof entrada.descripcion !== 'string') throw invalida();
+    datos.descripcion = entrada.descripcion === null || (entrada.descripcion.isWellFormed() && entrada.descripcion.trim() === '') ? null : textoLibre(entrada.descripcion, MAXIMO_DESCRIPCION_CATEGORIA);
+  }
+  if (claves.includes('activo')) {
+    if (typeof entrada.activo !== 'boolean') throw invalida();
+    datos.activo = entrada.activo;
+  }
+  return datos;
+}
+
+const proyectarCategoria = (c) => ({ id: c.id_categoria, nombre: c.nombre, descripcion: c.descripcion, activo: c.activo });
+
 function leerPaginacion(consulta) {
   if (consulta === null || typeof consulta !== 'object' || Array.isArray(consulta)) throw invalida();
   const { pagina, limite } = consulta;
@@ -87,13 +111,19 @@ const proyectar = (p) => ({ id: p.id_producto, idCategoria: p.id_categoria, nomb
 export function crearAdministracionService({ altas, listados, enTransaccion, almacen, ahora = () => new Date(), esperar = (ms) => new Promise((resolver) => { setTimeout(resolver, ms); }) }) {
   const codigosError = (error) => [error?.original?.errno, error?.parent?.errno, error?.errno];
 
-  async function transaccionar(trabajo) {
+  const conflictoConProductos = () => {
+    const conflicto = new ErrorAdministracion(409, 'con_productos');
+    conflicto.detalle = 'La categoría tiene productos y no se puede eliminar: desactívela con PATCH y activo en false.';
+    return conflicto;
+  };
+
+  async function transaccionar(trabajo, codigoDuplicado = 'ya_existe') {
     for (let intento = 1; ; intento += 1) {
       try {
         return await enTransaccion(trabajo);
       } catch (error) {
         if (error instanceof ErrorAdministracion) throw error;
-        if (codigosError(error).includes(1062)) throw new ErrorAdministracion(409, 'ya_existe');
+        if (codigosError(error).includes(1062)) throw new ErrorAdministracion(409, codigoDuplicado);
         if (!codigosError(error).some((errno) => errno === 1213 || errno === 1205)) throw new ErrorAdministracion(503, 'no_disponible');
         if (intento >= MAXIMO_INTENTOS) throw new ErrorAdministracion(503, 'conflicto_concurrencia');
         await esperar(25 * intento);
@@ -284,6 +314,53 @@ export function crearAdministracionService({ altas, listados, enTransaccion, alm
     return { id, eliminado: true };
   }
 
+  async function editarCategoria(id, entrada, idUsuario) {
+    if (typeof id !== 'string' || !FORMATO_ID.test(id)) throw invalida();
+    const datos = leerCategoria(entrada);
+    return transaccionar(async (t) => {
+      const actual = await listados.bloquearCategoria(id, t);
+      if (!actual) throw new ErrorAdministracion(404, 'no_encontrado');
+      const valores = {};
+      const campos = [];
+      for (const campo of CAMPOS_CATEGORIA) {
+        if (datos[campo] === undefined || datos[campo] === actual[campo]) continue;
+        valores[campo] = datos[campo];
+        campos.push(campo);
+      }
+      if (campos.length === 0) return { cambio: false, categoria: proyectarCategoria(actual) };
+      if (valores.nombre !== undefined) {
+        const repetida = await altas.buscarCategoria(valores.nombre, t);
+        if (repetida && String(repetida.id_categoria) !== id) throw new ErrorAdministracion(409, 'nombre_duplicado');
+      }
+      const fecha = ahora();
+      if ((await listados.actualizarCategoria(id, valores, fecha, t)) !== 1) throw new ErrorAdministracion(409, 'conflicto');
+      const anterior = Object.fromEntries(campos.map((campo) => [campo, actual[campo]]));
+      const nuevo = Object.fromEntries(campos.map((campo) => [campo, valores[campo]]));
+      await altas.crearAuditoria({ id_usuario: idUsuario, accion: 'actualizar_categoria', entidad: 'categorias', id_registro: id, fecha, detalle: { campos, anterior, nuevo }, created_at: fecha }, t);
+      return { cambio: true, categoria: proyectarCategoria({ ...actual, ...valores }) };
+    }, 'nombre_duplicado');
+  }
+
+  async function eliminarCategoria(id, idUsuario) {
+    if (typeof id !== 'string' || !FORMATO_ID.test(id)) throw invalida();
+    await transaccionar(async (t) => {
+      const categoria = await listados.bloquearCategoria(id, t);
+      if (!categoria) throw new ErrorAdministracion(404, 'no_encontrado');
+      if (await listados.tieneProductosCategoria(id, t) !== false) throw conflictoConProductos();
+      const fecha = ahora();
+      let eliminadas;
+      try {
+        eliminadas = await listados.eliminarCategoria(id, t);
+      } catch (error) {
+        if (codigosError(error).includes(1451)) throw conflictoConProductos();
+        throw error;
+      }
+      if (eliminadas !== 1) throw new ErrorAdministracion(409, 'conflicto');
+      await altas.crearAuditoria({ id_usuario: idUsuario, accion: 'eliminar_categoria', entidad: 'categorias', id_registro: id, fecha, detalle: { nombre: categoria.nombre }, created_at: fecha }, t);
+    });
+    return { eliminada: true };
+  }
+
   async function historialPrecios(id, consulta) {
     if (typeof id !== 'string' || !FORMATO_ID.test(id)) throw invalida();
     const { pagina, limite } = leerPaginacion(consulta);
@@ -300,5 +377,5 @@ export function crearAdministracionService({ altas, listados, enTransaccion, alm
     return { datos: filas.map((f) => ({ fecha: f.fecha, precio_anterior: f.precio_anterior, precio_nuevo: f.precio_nuevo, id_usuario: f.id_usuario })), paginacion: { pagina, limite, total } };
   }
   // Expone las operaciones administrativas disponibles sin permitir que se reemplacen.
-  return Object.freeze({ crearCategoria, crearProducto, consultar, cambiarEstadoProducto, editarProducto, eliminarProducto, historialPrecios });
+  return Object.freeze({ crearCategoria, editarCategoria, eliminarCategoria, crearProducto, consultar, cambiarEstadoProducto, editarProducto, eliminarProducto, historialPrecios });
 }

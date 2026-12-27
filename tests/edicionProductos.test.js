@@ -280,7 +280,7 @@ test('servicio: dependencias ausentes no se aceptan en silencio y los identifica
   }
   await assert.rejects(servicio.historialPrecios('1', undefined), { estado: 400 });
   assert.equal(new ErrorAdministracion(409, 'con_historial').detalle, undefined);
-  assert.deepEqual(Object.keys(servicio).sort(), ['cambiarEstadoProducto', 'consultar', 'crearCategoria', 'crearProducto', 'editarProducto', 'eliminarProducto', 'historialPrecios']);
+  assert.deepEqual(Object.keys(servicio).sort(), ['cambiarEstadoProducto', 'consultar', 'crearCategoria', 'crearProducto', 'editarCategoria', 'editarProducto', 'eliminarCategoria', 'eliminarProducto', 'historialPrecios']);
 });
 
 function sequelizeFalso(respuestas = []) {

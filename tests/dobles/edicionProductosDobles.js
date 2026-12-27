@@ -77,13 +77,31 @@ export function crearAlmacenProductos({ productos = [], categorias = [], inventa
       const cambios = bd.auditorias.filter((a) => a.accion === 'actualizar_precio_producto' && a.entidad === 'productos' && a.id_registro === idProducto).sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : b.id_auditoria - a.id_auditoria));
       return { total: cambios.length, filas: cambios.slice((pagina - 1) * limite, pagina * limite).map((a) => ({ fecha: a.fecha.toISOString(), id_usuario: a.id_usuario === null ? null : String(a.id_usuario), precio_anterior: a.detalle.precio_anterior, precio_nuevo: a.detalle.precio_nuevo })) };
     },
-    async listarCategorias() { return bd.categorias.map((c) => ({ id_categoria: c.id_categoria, nombre: c.nombre, descripcion: null, activo: c.activo })); },
+    async bloquearCategoria(id, t) { exigir(t, 'bloquearCategoria'); pasar('bloquearCategoria'); const c = copia.categorias.find((x) => x.id_categoria === id); return c === undefined ? null : { id_categoria: c.id_categoria, nombre: c.nombre, descripcion: c.descripcion ?? null, activo: c.activo }; },
+    async actualizarCategoria(id, valores, fecha, t) {
+      exigir(t, 'actualizarCategoria');
+      pasar('actualizarCategoria');
+      const c = copia.categorias.find((x) => x.id_categoria === id);
+      if (c === undefined) return 0;
+      Object.assign(c, valores, { updated_at: fecha.toISOString() });
+      return 1;
+    },
+    async tieneProductosCategoria(id, t) { exigir(t, 'tieneProductosCategoria'); pasar('tieneProductosCategoria'); return copia.productos.some((x) => x.id_categoria === id); },
+    async eliminarCategoria(id, t) { exigir(t, 'eliminarCategoria'); pasar('eliminarCategoria'); const antes = copia.categorias.length; copia.categorias = copia.categorias.filter((x) => x.id_categoria !== id); return antes - copia.categorias.length; },
+    async listarCategorias() { return bd.categorias.map((c) => ({ id_categoria: c.id_categoria, nombre: c.nombre, descripcion: c.descripcion ?? null, activo: c.activo })); },
     async listarProductos() {
       return bd.productos.map((p) => ({ id_producto: p.id_producto, id_categoria: p.id_categoria, nombre: p.nombre, descripcion: p.descripcion, marca: p.marca, presentacion: p.presentacion, precio: p.precio, activo: p.activo, categoria: { nombre: bd.categorias.find((c) => c.id_categoria === p.id_categoria)?.nombre ?? '' }, inventario: bd.inventarios.find((i) => i.id_producto === p.id_producto) === undefined ? null : { stock_actual: 5, stock_minimo: 1 }, costo_adquisicion: '1.00', procedencia: 'Oculta' }));
     }
   };
 
   const altas = {
+    async buscarCategoria(nombre, t) {
+      exigir(t, 'buscarCategoria');
+      pasar('buscarCategoria');
+      const normalizar = (texto) => texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+      const c = copia.categorias.find((x) => normalizar(x.nombre) === normalizar(nombre));
+      return c === undefined ? null : { id_categoria: c.id_categoria };
+    },
     async buscarProducto(nombre, t) {
       exigir(t, 'buscarProducto');
       pasar('buscarProducto');

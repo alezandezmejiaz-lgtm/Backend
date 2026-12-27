@@ -1,5 +1,6 @@
 // Listados administrativos y cambio de estado de productos sobre las tablas aprobadas.
 const COLUMNAS_EDITABLES = Object.freeze(['id_categoria', 'nombre', 'descripcion', 'marca', 'presentacion', 'precio', 'imagen_url']);
+const COLUMNAS_CATEGORIA_EDITABLES = Object.freeze(['nombre', 'descripcion', 'activo']);
 const aTextoOpcional = (valor) => (valor === null || valor === undefined ? null : String(valor));
 const aObjeto = (detalle) => {
   const valor = typeof detalle === 'string' ? JSON.parse(detalle) : detalle;
@@ -29,6 +30,26 @@ export function crearAdministracionRepository({ categoriaModel, productoModel, i
     return { pedidos: Number(fila.pedidos) === 1, ventas: Number(fila.ventas) === 1, perdidas: Number(fila.perdidas) === 1, movimientos: Number(fila.movimientos) === 1 };
   }
 
+  async function bloquearCategoria(id_categoria, transaction) {
+    const filas = await consultar('SELECT c.id_categoria, c.nombre, c.descripcion, c.activo FROM categorias c WHERE c.id_categoria = CAST($id AS SIGNED) FOR UPDATE', { id: id_categoria }, transaction);
+    const fila = filas[0];
+    if (fila === undefined) return null;
+    return { id_categoria: String(fila.id_categoria), nombre: String(fila.nombre), descripcion: aTextoOpcional(fila.descripcion), activo: Boolean(fila.activo) };
+  }
+
+  async function actualizarCategoria(id_categoria, valores, updated_at, transaction) {
+    if (valores === null || typeof valores !== 'object' || Object.keys(valores).length === 0 || !Object.keys(valores).every((columna) => COLUMNAS_CATEGORIA_EDITABLES.includes(columna))) throw new TypeError('Valores de categoría no válidos.');
+    const [afectadas] = await categoriaModel.update({ ...valores, updated_at }, { where: { id_categoria }, transaction });
+    return Number(afectadas);
+  }
+
+  async function tieneProductosCategoria(id_categoria, transaction) {
+    const filas = await consultar('SELECT EXISTS(SELECT 1 FROM productos p WHERE p.id_categoria = CAST($id AS SIGNED)) AS productos', { id: id_categoria }, transaction);
+    return Number(filas[0]?.productos) === 1;
+  }
+
+  const eliminarCategoria = async (id_categoria, transaction) => Number(await categoriaModel.destroy({ where: { id_categoria }, transaction }));
+
   const eliminarInventario = async (id_producto, transaction) => Number(await inventarioModel.destroy({ where: { id_producto }, transaction }));
   const eliminarProducto = async (id_producto, transaction) => Number(await productoModel.destroy({ where: { id_producto }, transaction }));
 
@@ -53,6 +74,10 @@ export function crearAdministracionRepository({ categoriaModel, productoModel, i
   // Devuelve las consultas disponibles, congeladas.
   return Object.freeze({
     bloquearProducto,
+    bloquearCategoria,
+    actualizarCategoria,
+    tieneProductosCategoria,
+    eliminarCategoria,
     actualizarProducto,
     contarHistorial,
     eliminarInventario,

@@ -59,6 +59,8 @@ export function crearAdministracionController({ sesion, administracion, resolver
     consultar: manejar(async (req, res) => res.json(await administracion.consultar())),
     // Alta de categoria.
     crearCategoria: manejar(async (req, res) => res.status(201).json(await administracion.crearCategoria(req.body, res.locals.usuario.id_usuario))),
+    editarCategoria: manejar(async (req, res) => res.json(await administracion.editarCategoria(req.params.id, req.body, res.locals.usuario.id_usuario))),
+    eliminarCategoria: manejar(async (req, res) => res.json(await administracion.eliminarCategoria(req.params.id, res.locals.usuario.id_usuario))),
     // Alta de producto.
     crearProducto: manejar(async (req, res) => res.status(201).json(await administracion.crearProducto(req.body, res.locals.usuario.id_usuario))),
     // Responde 200 con el estado resultante del producto cuyo identificador llega en la ruta (RF-127).
