@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import express from 'express';
 import { decodeJwt, jwtVerify } from 'jose';
+import PushNotifications from '@pusher/push-notifications-server';
 
 import { componerServidorLocal } from '../src/config/composicionAdministracion.js';
 import { PERMISOS_CARGA } from '../src/services/autorizacionCargaService.js';
@@ -103,7 +104,59 @@ test('el entorno se lee solo por las dos variables nombradas y nunca desde archi
   assert.equal(JSON.stringify(push.estadisticas()).includes(CLAVE_BEAMS), false);
 });
 
-test('el token lo firma el SDK oficial sin red: sub igual al identificador opaco, emisor de la instancia, HS256 con la clave de Beams y vigencia de 24 horas', async (t) => {
+const AHORA = 1800000000;
+const decodificar = (parte) => JSON.parse(Buffer.from(parte, 'base64url').toString('utf8'));
+
+test('el token se firma localmente con HS256 y iat retrasado 60 s: cabecera, claims iss/sub/iat/exp, firma verificable con createHmac y sub igual a calcularBeamsId', async (t) => {
+  const intentos = vigilarRed(t);
+  const push = crearPushBeams({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS, ahoraSegundos: () => AHORA });
+  const { token } = push.generarToken({ rol: 'Usuario', idUsuario: '7' });
+  const [cabecera, cuerpo, firma, sobrante] = token.split('.');
+  assert.equal(sobrante, undefined);
+  assert.deepEqual(decodificar(cabecera), { alg: 'HS256', typ: 'JWT' });
+  assert.equal(firma, createHmac('sha256', CLAVE_BEAMS).update(`${cabecera}.${cuerpo}`).digest('base64url'));
+  assert.equal(/[=+/]/.test(token), false);
+  assert.deepEqual(decodificar(cuerpo), { iat: AHORA - 60, exp: AHORA - 60 + 86400, iss: `https://${INSTANCIA}.pushnotifications.pusher.com`, sub: calcularBeamsId({ claveSecreta: CLAVE_BEAMS, rol: 'Usuario', idUsuario: '7' }) });
+  assert.equal(decodificar(cuerpo).sub, esperado('Usuario', '7'));
+  assert.deepEqual(intentos, []);
+});
+
+test('el token tolera el desfase de reloj: con el reloj inyectado el iat queda 60 s atrás, el reloj por defecto usa la hora actual y un reloj no válido se rechaza', () => {
+  const atrasado = crearPushBeams({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS, ahoraSegundos: () => AHORA });
+  const carga = decodeJwt(atrasado.generarToken({ rol: 'Administrador', idUsuario: '1' }).token);
+  assert.deepEqual([carga.iat, carga.exp, carga.exp - carga.iat], [AHORA - 60, AHORA - 60 + 86400, 86400]);
+  const antes = Math.floor(Date.now() / 1000);
+  const real = decodeJwt(crearPushBeams({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS }).generarToken({ rol: 'Usuario', idUsuario: '7' }).token);
+  const despues = Math.floor(Date.now() / 1000);
+  assert.equal(real.iat >= antes - 60 && real.iat <= despues - 60, true);
+  assert.throws(() => crearPushBeams({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS, ahoraSegundos: 5 }), TypeError);
+  for (const reloj of [() => 'x', () => 1.5, () => undefined, () => NaN]) assert.throws(() => crearPushBeams({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS, ahoraSegundos: reloj }).generarToken({ rol: 'Usuario', idUsuario: '7' }), TypeError);
+});
+
+test('el formato es compatible con el del SDK real: misma cabecera, mismo orden y tipo de claims y misma duración, salvo el iat; ambos se verifican con la misma clave', async (t) => {
+  const intentos = vigilarRed(t);
+  const sdk = new PushNotifications({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS });
+  const beamsId = esperado('Usuario', '7');
+  const relojOriginal = Date.now;
+  t.after(() => { Date.now = relojOriginal; });
+  Date.now = () => AHORA * 1000;
+  const { token: delSdk } = sdk.generateToken(beamsId);
+  Date.now = relojOriginal;
+  const propio = crearPushBeams({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS, ahoraSegundos: () => AHORA }).generarToken({ rol: 'Usuario', idUsuario: '7' }).token;
+  const [cabeceraSdk, cuerpoSdk] = delSdk.split('.').slice(0, 2).map(decodificar);
+  const [cabeceraPropia, cuerpoPropio] = propio.split('.').slice(0, 2).map(decodificar);
+  assert.deepEqual(cabeceraPropia, cabeceraSdk);
+  assert.deepEqual(Object.keys(cuerpoPropio), Object.keys(cuerpoSdk));
+  assert.deepEqual({ ...cuerpoPropio, iat: 0, exp: 0 }, { ...cuerpoSdk, iat: 0, exp: 0 });
+  assert.equal(cuerpoSdk.iat, AHORA);
+  assert.equal(cuerpoPropio.iat, cuerpoSdk.iat - 60);
+  assert.equal(cuerpoPropio.exp - cuerpoPropio.iat, cuerpoSdk.exp - cuerpoSdk.iat);
+  assert.equal(delSdk.split('.')[0], propio.split('.')[0]);
+  for (const token of [delSdk, propio]) await jwtVerify(token, new TextEncoder().encode(CLAVE_BEAMS), { algorithms: ['HS256'], issuer: cuerpoSdk.iss, subject: beamsId, currentDate: new Date((AHORA + 1) * 1000) });
+  assert.deepEqual(intentos, []);
+});
+
+test('el token firmado localmente: sub igual al identificador opaco, emisor de la instancia, HS256 con la clave de Beams y vigencia de 24 horas', async (t) => {
   const intentos = vigilarRed(t);
   const push = crearPushBeams({ instanceId: INSTANCIA, secretKey: CLAVE_BEAMS });
   assert.equal(push.configurado, true);
