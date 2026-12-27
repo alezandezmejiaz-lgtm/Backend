@@ -1,6 +1,6 @@
 import { ErrorAdministracion } from './administracionService.js';
 import { TEXTO_NO_CONFORME } from './asistentesService.js';
-import { UMBRAL_RETENCION_CARACTERES, evaluarSalidaVoz } from './vozSalidaValidacion.js';
+import { evaluarSalidaVoz } from './vozSalidaValidacion.js';
 
 export const MAXIMO_BYTES_MENSAJE_CLIENTE = 65536;
 export const MAXIMO_MENSAJES_POR_VENTANA = 200;
@@ -167,7 +167,8 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
 
     function concluirSalida(final) {
       if (salida.rechazada) return false;
-      const texto = typeof final === 'string' ? final : salida.acumulada;
+      if (typeof final === 'string' && !salida.liberada) salida.acumulada = final;
+      const texto = salida.acumulada;
       if (!salidaConforme(texto)) {
         rechazarSalida();
         return false;
@@ -267,20 +268,14 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
           break;
         }
         case 'response.output_audio_transcript.delta': {
-          if (descartarSalida || typeof evento.delta !== 'string' || evento.delta.length > MAXIMO_TEXTO_SALIDA) break;
+          if (descartarSalida || salida.liberada || typeof evento.delta !== 'string' || evento.delta.length > MAXIMO_TEXTO_SALIDA) break;
           recordarItem(evento);
           salida.acumulada += evento.delta;
           if (!salidaConforme(salida.acumulada)) {
             rechazarSalida();
             break;
           }
-          const delta = { type: evento.type, delta: evento.delta };
-          if (salida.liberada) {
-            entregar(delta);
-            break;
-          }
-          salida.retenidos.push(delta);
-          if ([...salida.acumulada].length >= UMBRAL_RETENCION_CARACTERES) liberarSalida();
+          salida.retenidos.push({ type: evento.type, delta: evento.delta });
           break;
         }
         case 'response.output_audio_transcript.done':
