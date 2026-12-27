@@ -10,6 +10,8 @@
 //   metodos_pago_json = { "efectivo": true, "banca_movil": false }
 // Un día ausente de la lista está cerrado; el intervalo es semiabierto [abre, cierra). No lee la base ni registra nada.
 
+import { esIdentificadorValido } from './identificador.js';
+
 // Única zona horaria aprobada para el negocio (DERCAS 7.6.5).
 const ZONA_NEGOCIO = 'America/Guayaquil';
 // Forma de una hora del día: HH:MM con 24:00 permitido solo como cierre.
@@ -107,12 +109,19 @@ export function interpretarBanderas(valor, claves) {
   return Object.fromEntries(claves.map((clave) => [clave, objeto[clave]]));
 }
 
+export const MAXIMO_DESTACADOS = 8;
+
+export function destacadosValidos(valor) {
+  return Array.isArray(valor) && valor.length <= MAXIMO_DESTACADOS && valor.every((id) => esIdentificadorValido(id)) && new Set(valor).size === valor.length;
+}
+
 export function interpretarModalidades(valor) {
   const objeto = leerJson(valor);
   if (!esObjeto(objeto) || typeof objeto.retiro !== 'boolean') return null;
   const claves = Object.keys(objeto);
-  if (claves.some((clave) => clave !== 'retiro' && clave !== 'domicilio')) return null;
+  if (claves.some((clave) => clave !== 'retiro' && clave !== 'domicilio' && clave !== 'destacados')) return null;
   if (Object.hasOwn(objeto, 'domicilio') && typeof objeto.domicilio !== 'boolean') return null;
+  if (Object.hasOwn(objeto, 'destacados') && !destacadosValidos(objeto.destacados)) return null;
   return { retiro: objeto.retiro, domicilio: Object.hasOwn(objeto, 'domicilio') ? objeto.domicilio : null };
 }
 

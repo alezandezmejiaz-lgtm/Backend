@@ -88,5 +88,9 @@ export function crearCatalogoPublicoService({ catalogoService, repositorio } = {
     return producto;
   }
 
-  return Object.freeze({ listarCategorias, listarProductos, obtenerProducto });
+  const repositorioDestacados = typeof repositorio.listarProductosPorIds === 'function' && typeof repositorio.leerEstadosProductos === 'function'
+    ? { listarProductosPorIds: (ids) => repositorio.listarProductosPorIds(ids), leerEstadosProductos: (ids, transaccion) => repositorio.leerEstadosProductos(ids, transaccion) }
+    : {};
+
+  return Object.freeze({ listarCategorias, listarProductos, obtenerProducto, ...repositorioDestacados });
 }

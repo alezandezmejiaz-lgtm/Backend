@@ -69,5 +69,9 @@ export function registrarRutasAdministracion({ app, express, controlador }) {
     app.get('/api/admin/configuracion', controlador.autenticarAdmin, controlador.leerConfiguracion);
     app.patch('/api/admin/configuracion', controlador.autenticarAdmin, corto, controlador.actualizarConfiguracion);
   }
+  if (typeof controlador.leerDestacados === 'function') {
+    app.get('/api/admin/productos-destacados', controlador.autenticarAdmin, controlador.leerDestacados);
+    app.put('/api/admin/productos-destacados', controlador.autenticarAdmin, corto, controlador.reemplazarDestacados);
+  }
   if (typeof controlador.emitirRestablecimiento === 'function') app.post('/api/admin/cuentas/:id/codigo-restablecimiento', controlador.exigirRestablecedor, corto, controlador.emitirRestablecimiento);
 }

@@ -15,7 +15,7 @@ const PERMISO_RESTABLECER = 'cuentas.acceso.restablecer';
 // Crea los manejadores del panel; "resolverOrigen" es opcional y por defecto usa la direccion de la conexion directa.
 // TSK-116: "verificacionEdad" es opcional; sin el no se exponen los manejadores de la verificacion de edad presencial.
 // TSK-118: "restablecimiento" es opcional; sin el no se expone la emision del codigo de restablecimiento (OP7).
-export function crearAdministracionController({ sesion, administracion, resolverOrigen = origenDirecto, verificacionEdad, restablecimiento, cuentasAdmin, inventario, configuracion, clientes, reportes }) {
+export function crearAdministracionController({ sesion, administracion, resolverOrigen = origenDirecto, verificacionEdad, restablecimiento, cuentasAdmin, inventario, configuracion, clientes, reportes, destacados }) {
   // Responde errores esperados con su codigo y los demas sin detalles.
   const responderError = (res, error) => res.status(error?.estado ?? 503).json({ error: error?.codigo && error?.estado ? error.codigo : 'no_disponible', ...(error?.codigo && error?.estado && error.detalle !== undefined ? { detalle: error.detalle } : {}) });
   // Envuelve un manejador asincrono con la respuesta de error.
@@ -116,6 +116,10 @@ export function crearAdministracionController({ sesion, administracion, resolver
       leerConfiguracion: manejar(async (req, res) => res.status(200).json(await configuracion.leerAdministrativa(res.locals.usuario))),
       actualizarConfiguracion: manejar(async (req, res) => res.status(200).json(await configuracion.actualizar(res.locals.usuario, req.body)))
     }),
+    ...(destacados === undefined ? {} : {
+      leerDestacados: manejar(async (req, res) => res.set('Cache-Control', 'no-store').status(200).json(await destacados.leerAdministrativos(res.locals.usuario))),
+      reemplazarDestacados: manejar(async (req, res) => res.set('Cache-Control', 'no-store').status(200).json(await destacados.reemplazar(res.locals.usuario, req.body)))
+    }),
     ...(reportes === undefined ? {} : {
       dashboardReportes: manejar(async (req, res) => res.status(200).json(await reportes.dashboard(res.locals.usuario, req.query))),
       pedidosPorEstadoReportes: manejar(async (req, res) => res.status(200).json(await reportes.pedidosPorEstado(res.locals.usuario, req.query))),
@@ -140,7 +144,7 @@ export function crearAdministracionController({ sesion, administracion, resolver
       notaCliente: manejar(async (req, res) => res.status(200).json(await clientes.establecerNota(res.locals.usuario, req.params.id, req.body))),
       actualizarCliente: manejar(async (req, res) => res.status(200).json(await clientes.actualizar(res.locals.usuario, req.params.id, req.body)))
     }),
-    ...(cuentasAdmin === undefined && inventario === undefined && configuracion === undefined && clientes === undefined && reportes === undefined ? {} : {
+    ...(cuentasAdmin === undefined && inventario === undefined && configuracion === undefined && clientes === undefined && reportes === undefined && destacados === undefined ? {} : {
       autenticarAdmin: async (req, res, next) => {
         try {
           res.locals.usuario = await sesion.autenticar(tokenDe(req));

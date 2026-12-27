@@ -3,6 +3,7 @@ import { esIdentificadorValido } from '../utils/identificador.js';
 export const MAXIMO_PALABRAS = 8;
 export const MAXIMO_LIMITE_PUBLICO = 50;
 export const TOPE_COMPRA = 99;
+export const MAXIMO_DESTACADOS = 8;
 export const ORDENES_PUBLICOS = Object.freeze(['precio_asc', 'precio_desc']);
 
 const PRECIO_DECIMAL = /^[0-9]{1,10}(\.[0-9]{1,2})?$/;
@@ -101,5 +102,33 @@ export function crearCatalogoPublicoRepository({ sequelize } = {}) {
     });
   }
 
-  return Object.freeze({ listarProductos, leerProducto });
+  function validarIds(ids) {
+    if (!Array.isArray(ids) || ids.length > MAXIMO_DESTACADOS || !ids.every((id) => esIdentificadorValido(id))) throw new ErrorCatalogoPublicoRepository('entrada_invalida');
+  }
+
+  async function listarProductosPorIds(ids) {
+    validarIds(ids);
+    if (ids.length === 0) return [];
+    const bind = Object.fromEntries(ids.map((id, indice) => [`id${indice}`, id]));
+    const marcadores = ids.map((id, indice) => `CAST($id${indice} AS SIGNED)`).join(', ');
+    return ejecutar(async () => {
+      const filas = await consultar(`SELECT ${COLUMNAS}${DESDE} WHERE p.activo = TRUE AND p.id_producto IN (${marcadores})`, bind);
+      if (!Array.isArray(filas)) throw new ErrorCatalogoPublicoRepository('fila_inconsistente');
+      return filas.map(aProducto);
+    });
+  }
+
+  async function leerEstadosProductos(ids, transaction) {
+    validarIds(ids);
+    if (ids.length === 0) return [];
+    const bind = Object.fromEntries(ids.map((id, indice) => [`id${indice}`, id]));
+    const marcadores = ids.map((id, indice) => `CAST($id${indice} AS SIGNED)`).join(', ');
+    return ejecutar(async () => {
+      const filas = await sequelize.query(`SELECT id_producto, activo FROM productos WHERE id_producto IN (${marcadores})`, { bind, type: 'SELECT', logging: false, ...(transaction === undefined ? {} : { transaction }) });
+      if (!Array.isArray(filas)) throw new ErrorCatalogoPublicoRepository('fila_inconsistente');
+      return filas.map(({ id_producto, activo }) => ({ id_producto: String(id_producto), activo: activo === true || activo === 1 || activo === '1' }));
+    });
+  }
+
+  return Object.freeze({ listarProductos, leerProducto, listarProductosPorIds, leerEstadosProductos });
 }

@@ -77,7 +77,9 @@ function validarCampos(cuerpo) {
     } else if (campo === 'horarios') {
       if (!esObjetoPlano(valor) || interpretarHorario(valor) === null) throw invalida();
     } else if (campo === 'modalidades') {
-      if (!esObjetoPlano(valor) || interpretarModalidades(valor) === null) throw invalida();
+      if (!esObjetoPlano(valor) || interpretarModalidades(sinDestacados(valor)) === null) throw invalida();
+      valores[CAMPOS[campo]] = sinDestacados(valor);
+      continue;
     } else if (campo === 'metodos_pago') {
       if (!esObjetoPlano(valor) || interpretarBanderas(valor, ['efectivo', 'banca_movil']) === null) throw invalida();
     } else if (valor !== null && (!Number.isSafeInteger(valor) || valor < 0 || valor > MAXIMO_INT)) throw invalida();
@@ -86,13 +88,20 @@ function validarCampos(cuerpo) {
   return valores;
 }
 
+const sinDestacados = (valor) => Object.fromEntries(Object.entries(valor).filter(([clave]) => clave !== 'destacados'));
+
+function modalidadesVisibles(valor) {
+  const objeto = comoObjeto(valor);
+  return esObjetoPlano(objeto) ? sinDestacados(objeto) : objeto;
+}
+
 function proyectarAdministrativa(fila) {
   return {
     nombre_comercial: fila.nombre_comercial,
     direccion: fila.direccion,
     telefono: fila.telefono,
     horarios: comoObjeto(fila.horarios_json),
-    modalidades: comoObjeto(fila.modalidades_json),
+    modalidades: modalidadesVisibles(fila.modalidades_json),
     metodos_pago: comoObjeto(fila.metodos_pago_json),
     datos_bancarios: fila.datos_bancarios_configurado ? DATOS_REDACTADOS : null,
     stock_minimo_default: fila.stock_minimo_default,
@@ -173,8 +182,9 @@ export function crearConfiguracionService({ repositorio, autorizarPermisos, enTr
       if (valores.metodos_pago_json?.banca_movil === true && !(await bancaDisponible())) throw new ErrorAdministracion(409, 'metodo_pago_no_habilitado');
       const cambios = {};
       const anteriores = {};
-      for (const [columna, nuevo] of Object.entries(valores)) {
+      for (const [columna, propuesto] of Object.entries(valores)) {
         const previo = columna.endsWith('_json') ? comoObjeto(actual[columna]) : actual[columna];
+        const nuevo = columna === 'modalidades_json' && esObjetoPlano(previo) && Object.hasOwn(previo, 'destacados') ? { ...propuesto, destacados: previo.destacados } : propuesto;
         if (canonico(ordenarDias(columna, previo)) !== canonico(ordenarDias(columna, nuevo))) {
           cambios[columna] = nuevo;
           anteriores[columna] = previo;

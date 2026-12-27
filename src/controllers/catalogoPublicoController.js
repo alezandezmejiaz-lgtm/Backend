@@ -1,4 +1,4 @@
-export function crearCatalogoPublicoController({ catalogo }) {
+export function crearCatalogoPublicoController({ catalogo, destacados }) {
   const responderError = (res, error) => {
     const esperado = Boolean(error?.codigo && error?.estado);
     res.set('Cache-Control', 'no-store');
@@ -16,6 +16,7 @@ export function crearCatalogoPublicoController({ catalogo }) {
   return Object.freeze({
     listarCategorias: manejar((req) => catalogo.listarCategorias(req.query)),
     listarProductos: manejar((req) => catalogo.listarProductos(req.query)),
-    obtenerProducto: manejar((req) => catalogo.obtenerProducto(req.params.id, req.query))
+    obtenerProducto: manejar((req) => catalogo.obtenerProducto(req.params.id, req.query)),
+    ...(destacados === undefined ? {} : { listarDestacados: manejar(() => destacados.listarPublicos()) })
   });
 }
