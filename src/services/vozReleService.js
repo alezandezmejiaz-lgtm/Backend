@@ -1,4 +1,6 @@
 import { ErrorAdministracion } from './administracionService.js';
+import { TEXTO_NO_CONFORME } from './asistentesService.js';
+import { UMBRAL_RETENCION_CARACTERES, evaluarSalidaVoz } from './vozSalidaValidacion.js';
 
 export const MAXIMO_BYTES_MENSAJE_CLIENTE = 65536;
 export const MAXIMO_MENSAJES_POR_VENTANA = 200;
@@ -10,6 +12,8 @@ const ABIERTO = 1;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const MAXIMO_DELTA = 1048576;
 const MAXIMO_TEXTO_SALIDA = 4000;
+const MAXIMO_BYTES_RETENIDOS = 8388608;
+const nuevaSalida = () => ({ acumulada: '', retenidos: [], bytesRetenidos: 0, liberada: false, rechazada: false });
 const ESTADOS_RESPUESTA = Object.freeze(['completed', 'cancelled', 'failed', 'incomplete']);
 const MENSAJE_NO_PERMITIDO = Object.freeze({ type: 'backend.error', codigo: 'mensaje_no_permitido' });
 
@@ -67,6 +71,8 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
     let descartarSalida = false;
     let itemSalida = null;
     let bytesSalida = 0;
+    let salida = nuevaSalida();
+    let pedidosAutorizados = [];
     let temporizadorDuracion;
     let temporizadorPresupuesto;
     let inicioVentana = ahora();
@@ -119,10 +125,68 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
       finalizar(motivo);
     }
 
+    function reiniciarSalida() {
+      descartarSalida = false;
+      itemSalida = null;
+      bytesSalida = 0;
+      salida = nuevaSalida();
+    }
+
+    function recordarItem(evento) {
+      if (itemSalida === null && typeof evento.item_id === 'string' && evento.item_id !== '' && evento.item_id.length <= 256) itemSalida = evento.item_id;
+    }
+
+    function entregar(evento) {
+      if (evento.type === 'response.output_audio.delta') bytesSalida += bytesDeBase64(evento.delta);
+      enviar(evento);
+    }
+
+    function liberarSalida() {
+      salida.liberada = true;
+      const pendientes = salida.retenidos;
+      salida.retenidos = [];
+      salida.bytesRetenidos = 0;
+      for (const evento of pendientes) entregar(evento);
+    }
+
+    function rechazarSalida() {
+      if (salida.rechazada) return;
+      salida.rechazada = true;
+      salida.retenidos = [];
+      salida.bytesRetenidos = 0;
+      descartarSalida = true;
+      respuestaEnCurso = false;
+      aProveedor({ type: 'response.cancel' });
+      if (itemSalida !== null) aProveedor({ type: 'conversation.item.delete', item_id: itemSalida });
+      enviar({ type: 'response.cancelled' });
+      enviar({ type: 'backend.rechazo', motivo: 'respuesta_no_conforme', texto: TEXTO_NO_CONFORME });
+      Promise.resolve().then(() => asistentes.registrarRespuestaNoConforme?.(idSesion)).catch(() => {});
+    }
+
+    const salidaConforme = (texto) => evaluarSalidaVoz({ texto, pedidosAutorizados }).conforme === true;
+
+    function concluirSalida(final) {
+      if (salida.rechazada) return false;
+      const texto = typeof final === 'string' ? final : salida.acumulada;
+      if (!salidaConforme(texto)) {
+        rechazarSalida();
+        return false;
+      }
+      if (salida.liberada) return true;
+      if (salida.retenidos.length > 0 && texto.trim() === '') {
+        rechazarSalida();
+        return false;
+      }
+      liberarSalida();
+      return true;
+    }
+
     function cancelarRespuesta() {
       if (!respuestaEnCurso) return;
       respuestaEnCurso = false;
       descartarSalida = true;
+      salida.retenidos = [];
+      salida.bytesRetenidos = 0;
       aProveedor({ type: 'response.cancel' });
       if (itemSalida !== null && bytesSalida > 0) aProveedor({ type: 'conversation.item.truncate', item_id: itemSalida, content_index: 0, audio_end_ms: Math.floor(bytesSalida / BYTES_POR_MILISEGUNDO_PCM16_24K) });
     }
@@ -159,9 +223,8 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
           return;
         }
         respuestaEnCurso = true;
-        descartarSalida = false;
-        itemSalida = null;
-        bytesSalida = 0;
+        reiniciarSalida();
+        pedidosAutorizados = Array.isArray(decision.pedidosAutorizados) ? decision.pedidosAutorizados : [];
         if (!aProveedor({ type: 'response.create', response: { instructions: decision.instrucciones } })) respuestaEnCurso = false;
       } else if (decision?.accion === 'rechazar') {
         enviar({ type: 'backend.rechazo', motivo: decision.motivo === 'sin_contexto' ? 'sin_contexto' : 'fuera_de_dominio', texto: decision.texto });
@@ -184,30 +247,59 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
           break;
         case 'response.created':
           respuestaEnCurso = true;
-          descartarSalida = false;
-          itemSalida = null;
-          bytesSalida = 0;
+          reiniciarSalida();
           break;
-        case 'response.output_audio.delta':
+        case 'response.output_audio.delta': {
           if (descartarSalida || typeof evento.delta !== 'string' || evento.delta === '' || evento.delta.length > MAXIMO_DELTA || !BASE64.test(evento.delta)) break;
           respuestaEnCurso = true;
-          if (itemSalida === null && typeof evento.item_id === 'string' && evento.item_id !== '' && evento.item_id.length <= 256) itemSalida = evento.item_id;
-          bytesSalida += bytesDeBase64(evento.delta);
-          enviar({ type: evento.type, delta: evento.delta });
+          recordarItem(evento);
+          const delta = { type: evento.type, delta: evento.delta };
+          if (salida.liberada) {
+            entregar(delta);
+            break;
+          }
+          salida.bytesRetenidos += evento.delta.length;
+          if (salida.bytesRetenidos > MAXIMO_BYTES_RETENIDOS) {
+            rechazarSalida();
+            break;
+          }
+          salida.retenidos.push(delta);
           break;
-        case 'response.output_audio_transcript.delta':
-          if (!descartarSalida && typeof evento.delta === 'string' && evento.delta.length <= MAXIMO_TEXTO_SALIDA) enviar({ type: evento.type, delta: evento.delta });
+        }
+        case 'response.output_audio_transcript.delta': {
+          if (descartarSalida || typeof evento.delta !== 'string' || evento.delta.length > MAXIMO_TEXTO_SALIDA) break;
+          recordarItem(evento);
+          salida.acumulada += evento.delta;
+          if (!salidaConforme(salida.acumulada)) {
+            rechazarSalida();
+            break;
+          }
+          const delta = { type: evento.type, delta: evento.delta };
+          if (salida.liberada) {
+            entregar(delta);
+            break;
+          }
+          salida.retenidos.push(delta);
+          if ([...salida.acumulada].length >= UMBRAL_RETENCION_CARACTERES) liberarSalida();
           break;
+        }
         case 'response.output_audio_transcript.done':
-          if (!descartarSalida && typeof evento.transcript === 'string' && evento.transcript.length <= MAXIMO_TEXTO_SALIDA) enviar({ type: evento.type, transcript: evento.transcript });
+          if (descartarSalida) break;
+          recordarItem(evento);
+          if (typeof evento.transcript === 'string') {
+            if (concluirSalida(evento.transcript)) entregar({ type: evento.type, transcript: evento.transcript });
+          } else concluirSalida(undefined);
           break;
         case 'response.done': {
+          if (salida.rechazada) break;
           respuestaEnCurso = false;
+          if (!descartarSalida && !concluirSalida(undefined)) break;
           const estado = evento.response?.status;
           enviar(ESTADOS_RESPUESTA.includes(estado) ? { type: evento.type, response: { status: estado } } : { type: evento.type });
           break;
         }
         case 'response.cancelled':
+          if (salida.rechazada) break;
           respuestaEnCurso = false;
           enviar({ type: evento.type });
           break;

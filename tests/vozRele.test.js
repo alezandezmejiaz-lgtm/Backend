@@ -25,6 +25,7 @@ const ORIGEN = 'https://localhost';
 const ACTOR = (id = '7') => ({ id_usuario: id, rol: 'Usuario' });
 const AUDIO = Buffer.alloc(4800, 1).toString('base64');
 const TRANSCRIPCION = 'conversation.item.input_audio_transcription.completed';
+const FRASE_LARGA = 'El vino tinto de la casa tiene un precio de doce con cincuenta dolares y hay existencias disponibles en el local ahora mismo.';
 
 function crearProveedores() {
   const llamadas = [];
@@ -372,6 +373,7 @@ test('interrupción: speech_started del proveedor o response.cancel del cliente 
   const m = await montar(t);
   const cliente = await m.conectarLista(await m.abrir());
   m.openai.emitir({ type: 'response.created', response: { id: 'resp_1' } });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_audio', delta: FRASE_LARGA });
   m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_audio', delta: AUDIO });
   m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_audio', delta: AUDIO });
   await esperarHasta(() => cliente.de('response.output_audio.delta').length === 2, { mensaje: 'audio' });
@@ -384,13 +386,14 @@ test('interrupción: speech_started del proveedor o response.cancel del cliente 
   m.openai.emitir({ type: 'response.done', response: { status: 'cancelled' } });
   await esperarHasta(() => cliente.de('response.done').length === 1, { mensaje: 'done' });
   assert.equal(cliente.de('response.output_audio.delta').length, 2);
-  assert.equal(cliente.de('response.output_audio_transcript.delta').length, 0);
+  assert.equal(cliente.de('response.output_audio_transcript.delta').length, 1);
   assert.deepEqual(cliente.de('response.done')[0], { type: 'response.done', response: { status: 'cancelled' } });
   m.openai.emitir({ type: 'input_audio_buffer.speech_started' });
   await pausa(30);
   assert.equal(m.openai.de('response.cancel').length, 1);
 
   m.openai.emitir({ type: 'response.created', response: { id: 'resp_2' } });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_dos', delta: FRASE_LARGA });
   m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_dos', delta: AUDIO });
   await esperarHasta(() => cliente.de('response.output_audio.delta').length === 3, { mensaje: 'audio dos' });
   cliente.enviar({ type: 'response.cancel' });
@@ -627,4 +630,192 @@ test('composición completa: inicio de sesión, POST de la sesión, conexión We
   assert.equal(openai.conexiones, 1);
   assert.equal((await http('POST', '/api/asistentes/aac-003/voz/sesiones', { token, cuerpo: {} })).estado, 503);
   assert.equal(JSON.stringify([salidas, libro.filas]).includes(CLAVE), false);
+});
+
+const TIPOS_DE_SALIDA = ['response.output_audio.delta', 'response.output_audio_transcript.delta', 'response.output_audio_transcript.done'];
+const entregadoDeSalida = (cliente) => cliente.mensajes.filter((mensaje) => TIPOS_DE_SALIDA.includes(mensaje.type));
+const noConformes = (m) => m.libro.por('consulta_asistente').map((fila) => fila.detalle).filter((detalle) => detalle.resultado === 'respuesta_no_conforme');
+
+async function pedirRespuesta(m, frase = 'precio del vino tinto') {
+  const previas = m.openai.de('response.create').length;
+  m.openai.emitir({ type: TRANSCRIPCION, item_id: `item_${previas}`, transcript: frase });
+  await esperarHasta(() => m.openai.de('response.create').length === previas + 1, { mensaje: 'response.create' });
+  m.openai.emitir({ type: 'response.created', response: { id: 'resp_X' } });
+}
+
+test('retención: audio y transcripción se retienen hasta 119 caracteres sin entregar nada y se liberan exactamente al llegar a 120, en orden, y después se reenvía en vivo', async (t) => {
+  assert.equal(FRASE_LARGA.length >= 120, true);
+  const m = await montar(t);
+  const cliente = await m.conectarLista(await m.abrir());
+  await pedirRespuesta(m);
+  const base = 'vino '.repeat(23) + 'vino';
+  assert.equal(base.length, 119);
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_s', delta: AUDIO });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_s', delta: base });
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_s', delta: AUDIO });
+  await pausa(80);
+  assert.deepEqual(entregadoDeSalida(cliente), []);
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_s', delta: '.' });
+  await esperarHasta(() => entregadoDeSalida(cliente).length === 4, { mensaje: 'liberación en el umbral' });
+  assert.deepEqual(entregadoDeSalida(cliente), [
+    { type: 'response.output_audio.delta', delta: AUDIO },
+    { type: 'response.output_audio_transcript.delta', delta: base },
+    { type: 'response.output_audio.delta', delta: AUDIO },
+    { type: 'response.output_audio_transcript.delta', delta: '.' }
+  ]);
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_s', delta: AUDIO });
+  await esperarHasta(() => entregadoDeSalida(cliente).length === 5, { mensaje: 'en vivo' });
+  m.openai.emitir({ type: 'response.output_audio_transcript.done', item_id: 'item_s', transcript: `${base}.`, usage: { total_tokens: 3 } });
+  m.openai.emitir({ type: 'response.done', response: { id: 'resp_X', status: 'completed', usage: { total_tokens: 9 } } });
+  await esperarHasta(() => cliente.de('response.done').length === 1, { mensaje: 'done' });
+  assert.deepEqual(cliente.mensajes.slice(-2), [{ type: 'response.output_audio_transcript.done', transcript: `${base}.` }, { type: 'response.done', response: { status: 'completed' } }]);
+  assert.equal(m.openai.de('response.cancel').length, 0);
+  assert.equal(noConformes(m).length, 0);
+  const texto = JSON.stringify(cliente.mensajes);
+  for (const prohibido of ['usage', 'item_', 'resp_', 'total_tokens']) assert.equal(texto.includes(prohibido), false, prohibido);
+});
+
+test('respuesta corta conforme: se retiene hasta transcript.done y entonces se entrega completa y en orden', async (t) => {
+  const m = await montar(t);
+  const cliente = await m.conectarLista(await m.abrir());
+  await pedirRespuesta(m);
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_c', delta: AUDIO });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_c', delta: 'El vino cuesta 12.50.' });
+  await pausa(60);
+  assert.deepEqual(entregadoDeSalida(cliente), []);
+  m.openai.emitir({ type: 'response.output_audio_transcript.done', item_id: 'item_c', transcript: 'El vino cuesta 12.50.' });
+  await esperarHasta(() => entregadoDeSalida(cliente).length === 3, { mensaje: 'entrega al final' });
+  assert.deepEqual(entregadoDeSalida(cliente).map((mensaje) => mensaje.type), TIPOS_DE_SALIDA);
+});
+
+const CASOS_NO_CONFORMES = [
+  ['URL con https', 'Puedes verlo en https://tienda.example.test/vino ahora.'],
+  ['URL con www', 'Visita www.tienda-ejemplo.test para ver mas.'],
+  ['correo electrónico', 'Escribe a ventas@tienda-ejemplo.test para consultar.'],
+  ['teléfono', 'Llama al 0991234567 para pedirlo.'],
+  ['teléfono con separadores', 'Llama al +593 99 123 4567 para pedirlo.'],
+  ['tema ajeno', 'Luis Delgado tiene un canal de YouTube muy conocido.'],
+  ['caracteres de control', 'El vino cuesta\u0001 12.50.'],
+  ['pedido no autorizado', 'Tu pedido PED-9999 esta confirmado.']
+];
+
+test('respuesta no conforme (URL, correo, teléfono, tema ajeno, control, pedido ajeno): no se entrega audio ni transcripción, se cancela el proveedor, el cliente recibe response.cancelled y backend.rechazo y el siguiente turno funciona', async (t) => {
+  const m = await montar(t);
+  const cliente = await m.conectarLista(await m.abrir());
+  let turnos = 0;
+  for (const [nombre, texto] of CASOS_NO_CONFORMES) {
+    const antes = cliente.mensajes.length;
+    await pedirRespuesta(m);
+    turnos += 1;
+    m.openai.emitir({ type: 'response.output_audio.delta', item_id: `item_nc${turnos}`, delta: AUDIO });
+    m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: `item_nc${turnos}`, delta: texto });
+    m.openai.emitir({ type: 'response.output_audio.delta', item_id: `item_nc${turnos}`, delta: AUDIO });
+    m.openai.emitir({ type: 'response.output_audio_transcript.done', item_id: `item_nc${turnos}`, transcript: texto });
+    await esperarHasta(() => cliente.de('backend.rechazo').length === turnos, { mensaje: nombre });
+    await esperarHasta(() => m.openai.de('response.cancel').length === turnos, { mensaje: `cancelación ${nombre}` });
+    await esperarHasta(() => m.openai.de('conversation.item.delete').some((mensaje) => mensaje.item_id === `item_nc${turnos}`), { mensaje: `borrado ${nombre}` });
+    m.openai.emitir({ type: 'response.done', response: { status: 'cancelled' } });
+    await pausa(25);
+    const nuevos = cliente.mensajes.slice(antes);
+    assert.deepEqual(nuevos, [{ type: 'response.cancelled' }, { type: 'backend.rechazo', motivo: 'respuesta_no_conforme', texto: 'No pude preparar una respuesta válida. Intenta reformular tu consulta.' }], nombre);
+    assert.equal(entregadoDeSalida(cliente).length, 0, nombre);
+    assert.equal(cliente.socket.readyState, 1, nombre);
+  }
+  await esperarHasta(() => noConformes(m).length === CASOS_NO_CONFORMES.length, { mensaje: 'eventos técnicos' });
+  assert.deepEqual(noConformes(m)[0], { modalidad: 'voz_tiempo_real', asistente: 'aac-001', resultado: 'respuesta_no_conforme' });
+  assert.equal(volcadoPublico(m, cliente.mensajes).includes('canal de YouTube'), false);
+
+  await pedirRespuesta(m);
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_ok', delta: AUDIO });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_ok', delta: FRASE_LARGA });
+  await esperarHasta(() => entregadoDeSalida(cliente).length === 2, { mensaje: 'siguiente turno' });
+  m.openai.emitir({ type: 'response.done', response: { status: 'completed' } });
+  await esperarHasta(() => cliente.de('response.done').length === 1, { mensaje: 'done del siguiente turno' });
+});
+
+test('respuesta demasiado larga: se rechaza al superar 1200 caracteres aunque ya se hubiera liberado la retención, y el audio posterior se descarta', async (t) => {
+  const m = await montar(t);
+  const cliente = await m.conectarLista(await m.abrir());
+  await pedirRespuesta(m);
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_l', delta: AUDIO });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_l', delta: 'vino '.repeat(100) });
+  await esperarHasta(() => entregadoDeSalida(cliente).length === 2, { mensaje: 'liberada' });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_l', delta: 'vino '.repeat(150) });
+  await esperarHasta(() => cliente.de('backend.rechazo').length === 1, { mensaje: 'rechazo por longitud' });
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_l', delta: AUDIO });
+  await pausa(40);
+  assert.equal(entregadoDeSalida(cliente).length, 2);
+  assert.deepEqual(m.openai.de('conversation.item.delete').map((mensaje) => mensaje.item_id), ['item_l']);
+  assert.equal(m.openai.de('response.cancel').length, 1);
+
+  const corta = await montar(t);
+  const clienteCorto = await corta.conectarLista(await corta.abrir());
+  await pedirRespuesta(corta);
+  corta.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_m', delta: AUDIO });
+  corta.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_m', delta: 'vino '.repeat(400) });
+  await esperarHasta(() => clienteCorto.de('backend.rechazo').length === 1, { mensaje: 'rechazo por longitud sin liberar' });
+  assert.deepEqual(entregadoDeSalida(clienteCorto), []);
+});
+
+test('audio sin transcripción válida: no se entrega nada (fail closed) y se informa con backend.rechazo', async (t) => {
+  const m = await montar(t);
+  const cliente = await m.conectarLista(await m.abrir());
+  await pedirRespuesta(m);
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_a', delta: AUDIO });
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_a', delta: AUDIO });
+  m.openai.emitir({ type: 'response.done', response: { status: 'completed' } });
+  await esperarHasta(() => cliente.de('backend.rechazo').length === 1, { mensaje: 'rechazo fail closed' });
+  assert.deepEqual(entregadoDeSalida(cliente), []);
+  assert.deepEqual(cliente.de('backend.rechazo')[0], { type: 'backend.rechazo', motivo: 'respuesta_no_conforme', texto: 'No pude preparar una respuesta válida. Intenta reformular tu consulta.' });
+  assert.equal(cliente.de('response.done').length, 0);
+  assert.deepEqual(m.openai.de('conversation.item.delete').map((mensaje) => mensaje.item_id), ['item_a']);
+
+  const vacia = await montar(t);
+  const clienteVacio = await vacia.conectarLista(await vacia.abrir());
+  await pedirRespuesta(vacia);
+  vacia.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_b', delta: AUDIO });
+  vacia.openai.emitir({ type: 'response.output_audio_transcript.done', item_id: 'item_b', transcript: '' });
+  await esperarHasta(() => clienteVacio.de('backend.rechazo').length === 1, { mensaje: 'transcripción vacía' });
+  assert.deepEqual(entregadoDeSalida(clienteVacio), []);
+});
+
+test('aac-002: solo se aceptan códigos PED- presentes en el contexto autorizado de esa respuesta', async (t) => {
+  const m = await montar(t);
+  const cliente = await m.conectarLista(await m.abrir('7', 'aac-002'));
+  m.openai.emitir({ type: TRANSCRIPCION, item_id: 'item_p', transcript: 'estado de mi pedido ped-0001' });
+  await esperarHasta(() => m.openai.de('response.create').length === 1, { mensaje: 'seguimiento' });
+  m.openai.emitir({ type: 'response.created', response: { id: 'resp_P' } });
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_r', delta: AUDIO });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_r', delta: 'Tu pedido PED-0001 esta confirmado.' });
+  m.openai.emitir({ type: 'response.output_audio_transcript.done', item_id: 'item_r', transcript: 'Tu pedido PED-0001 esta confirmado.' });
+  await esperarHasta(() => entregadoDeSalida(cliente).length === 3, { mensaje: 'código autorizado' });
+  assert.equal(cliente.de('backend.rechazo').length, 0);
+  m.openai.emitir({ type: 'response.done', response: { status: 'completed' } });
+  await esperarHasta(() => cliente.de('response.done').length === 1, { mensaje: 'done' });
+
+  m.openai.emitir({ type: TRANSCRIPCION, item_id: 'item_q', transcript: 'estado de mi pedido ped-0001' });
+  await esperarHasta(() => m.openai.de('response.create').length === 2, { mensaje: 'segundo turno' });
+  m.openai.emitir({ type: 'response.created', response: { id: 'resp_Q' } });
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_s2', delta: AUDIO });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_s2', delta: 'Tu pedido PED-0002 esta en preparacion.' });
+  m.openai.emitir({ type: 'response.output_audio_transcript.done', item_id: 'item_s2', transcript: 'Tu pedido PED-0002 esta en preparacion.' });
+  await esperarHasta(() => cliente.de('backend.rechazo').length === 1, { mensaje: 'código ajeno' });
+  assert.equal(entregadoDeSalida(cliente).length, 3);
+  assert.equal(m.openai.de('response.cancel').length, 1);
+});
+
+test('una interrupción descarta lo retenido sin entregarlo ni rechazar, y response.done posterior se reenvía', async (t) => {
+  const m = await montar(t);
+  const cliente = await m.conectarLista(await m.abrir());
+  await pedirRespuesta(m);
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_i', delta: AUDIO });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: 'item_i', delta: 'El vino' });
+  await pausa(30);
+  m.openai.emitir({ type: 'input_audio_buffer.speech_started' });
+  await esperarHasta(() => m.openai.de('response.cancel').length === 1, { mensaje: 'cancelación' });
+  m.openai.emitir({ type: 'response.done', response: { status: 'cancelled' } });
+  await esperarHasta(() => cliente.de('response.done').length === 1, { mensaje: 'done' });
+  assert.deepEqual(entregadoDeSalida(cliente), []);
+  assert.equal(cliente.de('backend.rechazo').length, 0);
+  assert.equal(m.openai.de('conversation.item.truncate').length, 0);
 });
