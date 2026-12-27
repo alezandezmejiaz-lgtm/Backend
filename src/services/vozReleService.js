@@ -1,6 +1,6 @@
 import { ErrorAdministracion } from './administracionService.js';
 import { TEXTO_NO_CONFORME } from './asistentesService.js';
-import { evaluarSalidaVoz } from './vozSalidaValidacion.js';
+import { evaluarFundamentacion, evaluarSalidaVoz } from './vozSalidaValidacion.js';
 
 export const MAXIMO_BYTES_MENSAJE_CLIENTE = 65536;
 export const MAXIMO_MENSAJES_POR_VENTANA = 200;
@@ -73,6 +73,7 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
     let bytesSalida = 0;
     let salida = nuevaSalida();
     let pedidosAutorizados = [];
+    let contenidoAprobado = null;
     let temporizadorDuracion;
     let temporizadorPresupuesto;
     let inicioVentana = ahora();
@@ -165,6 +166,8 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
 
     const salidaConforme = (texto) => evaluarSalidaVoz({ texto, pedidosAutorizados }).conforme === true;
 
+    const salidaFundamentada = (texto) => contenidoAprobado === null || evaluarFundamentacion({ texto, contenidoAprobado }).conforme === true;
+
     function validarTranscripcion() {
       const { acumulada, final } = salida;
       const hayFinal = typeof final === 'string';
@@ -173,6 +176,10 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
         return false;
       }
       if ((hayFinal && !salidaConforme(final)) || !salidaConforme(acumulada)) {
+        rechazarSalida();
+        return false;
+      }
+      if (!salidaFundamentada(hayFinal ? final : acumulada)) {
         rechazarSalida();
         return false;
       }
@@ -236,6 +243,7 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
         respuestaEnCurso = true;
         reiniciarSalida();
         pedidosAutorizados = Array.isArray(decision.pedidosAutorizados) ? decision.pedidosAutorizados : [];
+        contenidoAprobado = typeof decision.contenidoAprobado === 'string' ? decision.contenidoAprobado : null;
         if (!aProveedor({ type: 'response.create', response: { instructions: decision.instrucciones } })) respuestaEnCurso = false;
       } else if (decision?.accion === 'rechazar') {
         enviar({ type: 'backend.rechazo', motivo: decision.motivo === 'sin_contexto' ? 'sin_contexto' : 'fuera_de_dominio', texto: decision.texto });

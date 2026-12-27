@@ -1106,3 +1106,124 @@ test('aac-003 en tiempo real: la salida con teléfono, URL o correo se retiene y
   assert.equal(cliente.de('backend.rechazo')[0].motivo, 'respuesta_no_conforme');
   assert.deepEqual(cliente.mensajes.filter((mensaje) => TIPOS_DE_SALIDA.includes(mensaje.type)), []);
 });
+
+let secuenciaSoporte = 0;
+
+async function turnoSoporte(m, texto, frase = 'a que hora abren') {
+  secuenciaSoporte += 1;
+  const indice = secuenciaSoporte;
+  const previas = m.openai.de('response.create').length;
+  m.openai.emitir({ type: TRANSCRIPCION, item_id: `item_in${indice}`, transcript: frase });
+  await esperarHasta(() => m.openai.de('response.create').length === previas + 1, { mensaje: `response.create ${indice}` });
+  m.openai.emitir({ type: 'response.created', response: { id: `resp_${indice}` } });
+  m.openai.emitir({ type: 'response.output_audio.delta', item_id: `item_o${indice}`, delta: AUDIO });
+  m.openai.emitir({ type: 'response.output_audio_transcript.delta', item_id: `item_o${indice}`, delta: texto });
+  m.openai.emitir({ type: 'response.output_audio_transcript.done', item_id: `item_o${indice}`, transcript: texto });
+  m.openai.emitir({ type: 'response.done', response: { status: 'completed' } });
+  return `item_o${indice}`;
+}
+
+async function esperarEntrega(cliente, mensaje) {
+  const previas = cliente.de('response.done').length;
+  await esperarHasta(() => cliente.de('response.done').length === previas + 1, { mensaje });
+}
+
+async function esperarRechazo(m, cliente, item, mensaje) {
+  const previas = cliente.de('backend.rechazo').length;
+  const cancelaciones = m.openai.de('response.cancel').length;
+  await esperarHasta(() => cliente.de('backend.rechazo').length === previas + 1, { mensaje });
+  await esperarHasta(() => m.openai.de('response.cancel').length === cancelaciones + 1, { mensaje: `cancelación ${mensaje}` });
+  await esperarHasta(() => m.openai.de('conversation.item.delete').some((entrada) => entrada.item_id === item), { mensaje: `borrado ${mensaje}` });
+  await pausa(25);
+}
+
+test('aac-003 en tiempo real: la respuesta fundamentada en el contenido aprobado y la cortesía breve se entregan completas', async (t) => {
+  const m = await montar(t);
+  const cliente = await m.conectarLista(await m.abrir('7', 'aac-003'));
+  const horario = 'Horarios de atención (zona America/Guayaquil): Lunes: 00:00 a 24:00; Martes: cerrado.';
+  await turnoSoporte(m, horario);
+  await esperarEntrega(cliente, 'horario fundamentado');
+  assert.deepEqual(entregadoDeSalida(cliente).map((mensaje) => mensaje.type), ['response.output_audio.delta', 'response.output_audio_transcript.delta', 'response.output_audio_transcript.done']);
+  assert.equal(cliente.de('backend.rechazo').length, 0);
+  await turnoSoporte(m, 'La entrega a domicilio tiene un costo fijo de USD 5,00 dentro del cantón Junín.', 'costo de entrega a domicilio');
+  await esperarEntrega(cliente, 'costo fundamentado');
+  await turnoSoporte(m, 'Claro, con gusto.');
+  await esperarEntrega(cliente, 'cortesía');
+  assert.equal(entregadoDeSalida(cliente).length, 9);
+  assert.equal(cliente.de('backend.rechazo').length, 0);
+  assert.equal(m.openai.de('response.cancel').length, 0);
+  assert.deepEqual(noConformes(m), []);
+});
+
+test('aac-003 en tiempo real: un horario, costo, método de pago, zona o número ajeno al contenido aprobado se rechaza sin entregar nada y el siguiente turno funciona', async (t) => {
+  const m = await montar(t);
+  const cliente = await m.conectarLista(await m.abrir('7', 'aac-003'));
+  const casos = [
+    ['otro horario', 'Atendemos de 08:00 a 18:00 todos los días.', 'a que hora abren'],
+    ['día de feriado', 'Atendemos también los feriados.', 'a que hora abren'],
+    ['otro costo', 'La entrega a domicilio tiene un costo fijo de USD 3.50.', 'costo de entrega a domicilio'],
+    ['gratis', 'La entrega a domicilio es gratis dentro del cantón Junín.', 'costo de entrega a domicilio'],
+    ['otro método de pago', 'Aceptamos tarjeta de crédito además de efectivo.', 'que formas de pago aceptan'],
+    ['otra zona', 'Entregamos a domicilio en Portoviejo con un costo fijo.', 'costo de entrega a domicilio'],
+    ['número ajeno', 'Solo se entrega a mayores de 21 años.', 'se verifica la mayoria de edad']
+  ];
+  for (const [nombre, texto, frase] of casos) {
+    const item = await turnoSoporte(m, texto, frase);
+    await esperarRechazo(m, cliente, item, nombre);
+    assert.deepEqual(entregadoDeSalida(cliente), [], nombre);
+    assert.equal(cliente.de('response.done').length, 0, nombre);
+  }
+  assert.equal(cliente.de('backend.rechazo').every((rechazo) => rechazo.motivo === 'respuesta_no_conforme'), true);
+  assert.equal(cliente.de('response.cancelled').length, casos.length);
+  assert.equal(cliente.socket.readyState, 1);
+  assert.equal(noConformes(m).length, casos.length);
+  assert.equal(JSON.stringify(m.libro.filas).includes('tarjeta'), false);
+  await turnoSoporte(m, 'Domingo: cerrado.');
+  await esperarEntrega(cliente, 'turno posterior');
+  assert.equal(entregadoDeSalida(cliente).length, 3);
+});
+
+test('aac-003 en tiempo real: una respuesta con muchas palabras ajenas al contenido aprobado se rechaza aunque no dispare ningún otro patrón', async (t) => {
+  const m = await montar(t);
+  const cliente = await m.conectarLista(await m.abrir('7', 'aac-003'));
+  const item = await turnoSoporte(m, 'Disponemos de un amplio surtido importado con licores premium internacionales seleccionados.');
+  await esperarRechazo(m, cliente, item, 'palabras ajenas');
+  assert.deepEqual(entregadoDeSalida(cliente), []);
+  assert.equal(cliente.de('backend.rechazo')[0].motivo, 'respuesta_no_conforme');
+  assert.equal(noConformes(m).length, 1);
+});
+
+test('aac-003 en tiempo real: con contenido de contexto vacío la respuesta no es fundamentada y se rechaza', async (t) => {
+  const envolver = (asistentes) => ({ ...asistentes, evaluarIntervencionVoz: async (entrada) => ({ ...(await asistentes.evaluarIntervencionVoz(entrada)), contenidoAprobado: '' }) });
+  const m = await montar(t, { envolver });
+  const cliente = await m.conectarLista(await m.abrir('7', 'aac-003'));
+  const item = await turnoSoporte(m, 'Los domingos el negocio está cerrado.');
+  await esperarRechazo(m, cliente, item, 'contenido vacío');
+  assert.deepEqual(entregadoDeSalida(cliente), []);
+  assert.equal(cliente.socket.readyState, 1);
+});
+
+test('aac-001 y aac-002 en tiempo real no aplican la regla de fundamentación: lo que no es del contenido de soporte se entrega si es conforme', async (t) => {
+  const catalogo = await montar(t);
+  const clienteCatalogo = await catalogo.conectarLista(await catalogo.abrir('7', 'aac-001'));
+  await pedirRespuesta(catalogo);
+  const texto = 'El vino tinto de la casa cuesta 99.99 dólares y hay 77 botellas con tarjeta de crédito en Portoviejo.';
+  catalogo.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_k', delta: AUDIO });
+  catalogo.openai.emitir({ type: 'response.output_audio_transcript.done', item_id: 'item_k', transcript: texto });
+  catalogo.openai.emitir({ type: 'response.done', response: { status: 'completed' } });
+  await esperarEntrega(clienteCatalogo, 'catálogo');
+  assert.equal(entregadoDeSalida(clienteCatalogo).length, 2);
+  assert.equal(clienteCatalogo.de('backend.rechazo').length, 0);
+
+  const seguimiento = await montar(t);
+  const clienteSeguimiento = await seguimiento.conectarLista(await seguimiento.abrir('7', 'aac-002'));
+  seguimiento.openai.emitir({ type: TRANSCRIPCION, item_id: 'item_p', transcript: 'estado de mi pedido ped-0001' });
+  await esperarHasta(() => seguimiento.openai.de('response.create').length === 1, { mensaje: 'seguimiento' });
+  seguimiento.openai.emitir({ type: 'response.created', response: { id: 'resp_P' } });
+  seguimiento.openai.emitir({ type: 'response.output_audio.delta', item_id: 'item_r', delta: AUDIO });
+  seguimiento.openai.emitir({ type: 'response.output_audio_transcript.done', item_id: 'item_r', transcript: 'Tu pedido PED-0001 fue confirmado el 77 de abril con tarjeta.' });
+  seguimiento.openai.emitir({ type: 'response.done', response: { status: 'completed' } });
+  await esperarEntrega(clienteSeguimiento, 'seguimiento');
+  assert.equal(entregadoDeSalida(clienteSeguimiento).length, 2);
+  assert.equal(clienteSeguimiento.de('backend.rechazo').length, 0);
+});
