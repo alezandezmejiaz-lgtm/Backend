@@ -82,6 +82,9 @@ import { crearCatalogoPublicoController } from '../controllers/catalogoPublicoCo
 import { registrarRutasCatalogoPublico } from '../routes/catalogoPublicoRoutes.js';
 import { crearAsistentesController } from '../controllers/asistentesController.js';
 import { registrarRutasAsistentes } from '../routes/asistentesRoutes.js';
+import { crearVozReleService } from '../services/vozReleService.js';
+import { crearVozReleController } from '../controllers/vozReleController.js';
+import { registrarConexionVoz } from '../routes/vozReleRoutes.js';
 import { crearConsumoAsistentesService } from '../services/presupuestoAsistentesService.js';
 import { crearIvaCostosService } from '../services/ivaCostosService.js';
 import { crearIvaCostosController } from '../controllers/ivaCostosController.js';
@@ -332,6 +335,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   if (servicioIvaCostos !== undefined) registrarRutasIvaCostos({ app, express, controlador: crearIvaCostosController({ sesion, ivaCostos: servicioIvaCostos }) });
   const consumoAsistentes = presupuestoAsistentes === undefined ? undefined : crearConsumoAsistentesService({ presupuesto: presupuestoAsistentes, autorizarPermisos: sesion.autorizarPermisos });
   if (asistentes !== undefined || consumoAsistentes !== undefined) registrarRutasAsistentes({ app, express, controlador: crearAsistentesController({ sesionUsuario, sesionAdmin: sesion, asistentes, consumo: consumoAsistentes }) });
+  if (typeof asistentes?.autorizarConexionVoz === 'function') registrarConexionVoz({ app, controlador: crearVozReleController({ origenesCors, rele: crearVozReleService({ asistentes, verificarUsuarioActivo: async (idUsuario) => { const identidad = await repositorios.identidades.buscarIdentidadPorId(idUsuario); return identidad?.estado === 'activo' && identidad?.rol === 'Usuario'; } }) }) });
   if (catalogoPublico !== undefined) registrarRutasCatalogoPublico({ app, controlador: crearCatalogoPublicoController({ catalogo: catalogoPublico }) });
   if (servicioNotificaciones !== undefined) registrarRutasNotificaciones({ app, controlador: crearNotificacionesController({ sesionUsuario, sesionAdmin: sesion, notificaciones: servicioNotificaciones, push: push ?? crearPushBeams() }) });
   if (servicioVerificacionPagos !== undefined) registrarRutasVerificacionPago({ app, express, controlador: crearVerificacionPagoController({ sesion, verificacion: servicioVerificacionPagos }) });

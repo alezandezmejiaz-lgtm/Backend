@@ -428,7 +428,7 @@ test('los asistentes no pueden escribir: el servicio solo recibe lecturas, ningÃ
   const fuente = await readFile(new URL('../src/services/asistentesService.js', import.meta.url), 'utf8');
   const controlador = await readFile(new URL('../src/controllers/asistentesController.js', import.meta.url), 'utf8');
   const rutas = await readFile(new URL('../src/routes/asistentesRoutes.js', import.meta.url), 'utf8');
-  assert.deepEqual([...fuente.matchAll(/^import .* from '(.*)';$/gm)].map((c) => c[1]).sort(), ['../utils/audioMensaje.js', '../utils/identificador.js', './administracionService.js']);
+  assert.deepEqual([...fuente.matchAll(/^import .* from '(.*)';$/gm)].map((c) => c[1]).sort(), ['../utils/audioMensaje.js', '../utils/identificador.js', './administracionService.js', 'node:crypto']);
   for (const origen of [fuente, controlador, rutas]) {
     assert.equal(/pedidoRepository|pedidoGestion|pagoModel|inventarioRepository|inventarioModel|inventarioService|confirmarPago|descontarStock|actualizarEstado|crearPago|crearPedido|crearMovimiento|\.update\(|\.create\(/.test(origen), false);
     assert.equal(/from 'openai|require\('openai|process\.env|OPENAI_|fetch\(|https?:\/\/|api[_-]?key|sequelize/i.test(origen), false);

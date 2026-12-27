@@ -9,6 +9,7 @@ import { TEXTO_NO_CONFORME, crearAsistentesService } from '../src/services/asist
 import { MICRO_POR_MILISEGUNDO_VOZ_TIEMPO_REAL_COTA_CONSERVADORA_USD_006_POR_MINUTO, costoTextoMicro, costoTranscripcionMicro, crearAdaptadoresOpenAI, estimarCostoOpenAI } from '../src/services/openaiAdaptadoresService.js';
 import { crearPresupuestoAsistentesService } from '../src/services/presupuestoAsistentesService.js';
 import { crearLibroIa } from './dobles/presupuestoAsistentesDobles.js';
+import { abrirOpenAIDoble } from './dobles/openaiRealtimeDoble.js';
 
 const CLAVE = 'sk-ficticia-NO-REAL-9876543210fedcba';
 const ENTORNO = Object.freeze({ LICORERIA_OPENAI_API_KEY: CLAVE });
@@ -43,8 +44,8 @@ function capturarSalidas(t) {
 
 const volcado = (error) => `${JSON.stringify(error, Object.getOwnPropertyNames(error))} ${String(error)} ${error?.stack ?? ''}`;
 
-function montar({ fetchImpl, entorno = ENTORNO, ahoraAdaptadores, libro = crearLibroIa() } = {}) {
-  const adaptadores = crearAdaptadoresOpenAI({ entorno, fetchImpl, ...(ahoraAdaptadores === undefined ? {} : { ahora: ahoraAdaptadores }) });
+function montar({ fetchImpl, entorno = ENTORNO, ahoraAdaptadores, libro = crearLibroIa(), urlRealtime } = {}) {
+  const adaptadores = crearAdaptadoresOpenAI({ entorno, fetchImpl, ...(ahoraAdaptadores === undefined ? {} : { ahora: ahoraAdaptadores }), ...(urlRealtime === undefined ? {} : { urlRealtime }) });
   const presupuesto = crearPresupuestoAsistentesService({ repositorio: libro.repositorio, enTransaccion: libro.enTransaccion, crearAuditoria: libro.crearAuditoria, ahora: () => new Date(AHORA), esperar: async () => {}, ...opcionesPresupuestoIa(adaptadores) });
   const eventos = [];
   const servicio = crearAsistentesService({
@@ -211,9 +212,10 @@ test('presupuesto: con consumo ya en USD 4 la solicitud sigue y se registra la a
 
 test('voz grabada y voz en tiempo real: la transcripción reserva USD 0.0045 por minuto y la sesión en tiempo real la cota de USD 0.06 por minuto, ambas conciliadas con las unidades reales', async (t) => {
   const salidas = capturarSalidas(t);
-  const fetchImpl = crearFetch((url) => (url.endsWith('/responses') ? respuestaTexto('El vino tinto cuesta 12.50.') : url.endsWith('/transcriptions') ? respuestaJson({ text: 'precio del vino tinto' }) : respuestaJson({ value: 'ek_efimero_ficticio_123' })));
+  const fetchImpl = crearFetch((url) => (url.endsWith('/responses') ? respuestaTexto('El vino tinto cuesta 12.50.') : url.endsWith('/transcriptions') ? respuestaJson({ text: 'precio del vino tinto' }) : respuestaJson({}, 500)));
+  const openai = await abrirOpenAIDoble(t);
   let instante = 0;
-  const m = montar({ fetchImpl, ahoraAdaptadores: () => { instante += 5000; return instante; } });
+  const m = montar({ fetchImpl, urlRealtime: openai.url, ahoraAdaptadores: () => { instante += 5000; return instante; } });
   const voz = await m.servicio.consultarVoz(ACTOR, 'aac-001', { buffer: WEBM, duracionMs: 4000 });
   assert.equal(voz.origen, 'asistente_ia');
   const reservas = m.libro.por('ia_reserva');
@@ -224,6 +226,10 @@ test('voz grabada y voz en tiempo real: la transcripción reserva USD 0.0045 por
   const reservaVoz = m.libro.por('ia_reserva').at(-1);
   assert.deepEqual([reservaVoz.detalle.modalidad, reservaVoz.detalle.micro, reservaVoz.detalle.ttl_ms > 0], ['transcripcion', 120000, true]);
   assert.equal(reservaVoz.detalle.micro > estimarCostoOpenAI('transcripcion', 120000), true);
+  assert.equal(openai.conexiones, 0);
+  await m.servicio.autorizarConexionVoz({ asistente: 'aac-001', idSesion: abierta.id_sesion, ticket: abierta.cliente.ticket });
+  await m.servicio.conectarProveedorVoz(abierta.id_sesion);
+  assert.equal(openai.conexiones, 1);
   const cerrada = await m.servicio.cerrarSesionVoz(ACTOR, 'aac-001', abierta.id_sesion);
   assert.equal(cerrada.estado, 'cerrada');
   const consumoVoz = m.libro.por('ia_consumo').at(-1);
@@ -232,11 +238,25 @@ test('voz grabada y voz en tiempo real: la transcripción reserva USD 0.0045 por
   assert.equal(JSON.stringify([voz, abierta, m.libro.filas, m.eventos, salidas]).includes(CLAVE), false);
 });
 
-test('si el proveedor falla al crear la sesión en tiempo real la reserva se libera y no consume', async () => {
-  const fetchImpl = crearFetch((url) => (url.endsWith('/client_secrets') ? respuestaJson({ error: 'x' }, 500) : respuestaTexto('no debe llamarse')));
-  const m = montar({ fetchImpl });
-  await assert.rejects(m.servicio.abrirSesionVoz(ACTOR, 'aac-001'), { estado: 503, codigo: 'asistente_no_disponible' });
+test('una sesión de voz que nunca se conecta libera la reserva sin consumir y no llama a OpenAI; si el adaptador falla al crearla también se libera', async (t) => {
+  const openai = await abrirOpenAIDoble(t);
+  const fetchImpl = crearFetch(() => respuestaTexto('no debe llamarse'));
+  const m = montar({ fetchImpl, urlRealtime: openai.url });
+  const abierta = await m.servicio.abrirSesionVoz(ACTOR, 'aac-001');
+  assert.equal((await m.servicio.cerrarSesionVoz(ACTOR, 'aac-001', abierta.id_sesion)).estado, 'cerrada');
   assert.deepEqual([m.libro.por('ia_reserva').length, m.libro.por('ia_liberacion').length, m.libro.por('ia_consumo').length], [1, 1, 0]);
+  assert.deepEqual([fetchImpl.llamadas.length, openai.conexiones], [0, 0]);
+
+  const libro = crearLibroIa();
+  const fallido = montar({ fetchImpl, libro });
+  const servicioFallido = crearAsistentesService({
+    proveedores: { 'aac-001': async () => null, 'aac-002': async () => null, 'aac-003': async () => null },
+    presupuesto: fallido.presupuesto,
+    registrarEvento: async () => {},
+    proveedorVozTiempoReal: { crearSesion: async () => { throw new ErrorAdministracion(503, 'proveedor_no_disponible'); }, cerrar: async () => ({}) }
+  });
+  await assert.rejects(servicioFallido.abrirSesionVoz(ACTOR, 'aac-001'), { estado: 503, codigo: 'asistente_no_disponible' });
+  assert.deepEqual([libro.por('ia_reserva').length, libro.por('ia_liberacion').length, libro.por('ia_consumo').length], [1, 1, 0]);
 });
 
 test('el arranque entrega la clave y los modelos de los asistentes a los adaptadores solo por la lista permitida, sin OPENAI_API_KEY', async () => {

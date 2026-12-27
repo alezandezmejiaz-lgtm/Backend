@@ -151,24 +151,28 @@ test('el cuerpo del POST es cerrado y vacío: cualquier campo, arreglo o JSON ma
   assert.equal((await m.abrir(token, 'aac-001', {})).estado, 201);
 });
 
-test('crea la sesión efímera: 201 con id opaco, vencimiento corto y solo lo que el proveedor autoriza para el cliente, sin claves del servidor', async (t) => {
+test('crea la sesión: 201 con id opaco, vencimiento corto, ruta de conexión y ticket de un solo uso del Backend, sin secretos ni URL del proveedor', async (t) => {
   const m = await montar(t);
   const token = await m.usuario();
   const r = await m.abrir(token);
   assert.deepEqual([r.estado, r.cabeceras.get('cache-control')], [201, 'no-store']);
   assert.deepEqual(Object.keys(r.cuerpo).sort(), ['asistente', 'cliente', 'id_sesion', 'limites', 'vigente_hasta']);
   assert.match(r.cuerpo.id_sesion, /^[0-9a-f]{32}$/);
-  assert.deepEqual([r.cuerpo.asistente, r.cuerpo.vigente_hasta, r.cuerpo.limites, r.cuerpo.cliente], ['aac-001', '2027-01-15T20:05:00.000Z', { duracion_maxima_ms: DURACION_MAXIMA_VOZ_PREDETERMINADA_MS }, { url: 'wss://voz.example.test/sala', secreto_efimero: 'secreto-efimero-ficticio' }]);
+  assert.deepEqual([r.cuerpo.asistente, r.cuerpo.vigente_hasta, r.cuerpo.limites], ['aac-001', '2027-01-15T20:05:00.000Z', { duracion_maxima_ms: DURACION_MAXIMA_VOZ_PREDETERMINADA_MS }]);
+  assert.deepEqual(Object.keys(r.cuerpo.cliente).sort(), ['ruta', 'ticket']);
+  assert.equal(r.cuerpo.cliente.ruta, `/api/asistentes/aac-001/voz/sesiones/${r.cuerpo.id_sesion}/conexion`);
+  assert.match(r.cuerpo.cliente.ticket, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(VENCIMIENTO_VOZ_PREDETERMINADO_MS, 300000);
   const texto = JSON.stringify(r.cuerpo);
-  for (const prohibido of ['CLAVE-DEL-SERVIDOR', 'TOKEN-INTERNO', 'ref-ficticia', 'token_interno', 'clave_servidor']) assert.equal(texto.includes(prohibido), false, prohibido);
+  for (const prohibido of ['CLAVE-DEL-SERVIDOR', 'TOKEN-INTERNO', 'ref-ficticia', 'token_interno', 'clave_servidor', 'secreto-efimero-ficticio', 'voz.example.test', 'secreto_efimero', 'wss://', 'https://']) assert.equal(texto.includes(prohibido), false, prohibido);
+
   assert.equal(m.proveedor.creaciones.length, 1);
   const entrada = m.proveedor.creaciones[0];
   assert.deepEqual(Object.keys(entrada).sort(), ['asistente', 'duracionMaximaMs', 'idSesion', 'instrucciones', 'signal', 'vigenteHasta']);
   assert.deepEqual([entrada.idSesion, entrada.asistente, entrada.duracionMaximaMs, entrada.signal instanceof AbortSignal], [r.cuerpo.id_sesion, 'aac-001', 120000, true]);
   assert.equal(/titular7|Ana Ficticia|\b7\b/.test(JSON.stringify({ ...entrada, signal: null })), false);
   assert.deepEqual(m.libro.por('ia_reserva').map((f) => [f.id_usuario, f.detalle.modalidad, f.detalle.asistente, f.detalle.micro]), [['7', 'transcripcion', 'aac-001', 1200000]]);
-  assert.deepEqual(m.temporizadores.map((x) => [x.ms, x.cancelado]), [[300000, false]]);
+  assert.deepEqual(m.temporizadores.slice(0, 2).map((x) => [x.ms, x.cancelado]), [[300000, false], [30000, false]]);
   assert.equal(soloLocal(m), true);
 });
 
@@ -353,11 +357,9 @@ test('presupuesto agotado: 429 presupuesto_agotado sin llamar al proveedor ni de
 
 test('fallo del proveedor, respuesta inválida o tiempo agotado: 503 asistente_no_disponible, reserva liberada, evento de error y sin sesión activa', async (t) => {
   const invalidas = [
-    { referencia: 'ref', cliente: { url: 'http://voz.example.test/sala' } },
-    { referencia: 'ref', cliente: { url: 'wss://voz.example.test/sala', secreto_efimero: '' } },
-    { referencia: 'ref', cliente: { url: 'no es una url' } },
-    { referencia: 'ref', cliente: 'x' },
     { referencia: '', cliente: { url: 'wss://voz.example.test/sala' } },
+    { referencia: ' con espacios ' },
+    { referencia: 5 },
     { cliente: { url: 'wss://voz.example.test/sala' } },
     null
   ];
@@ -378,10 +380,12 @@ test('fallo del proveedor, respuesta inválida o tiempo agotado: 503 asistente_n
   assert.deepEqual([colgado.libro.por('ia_liberacion').length, colgado.proveedor.creaciones[0].signal.aborted], [1, true]);
 });
 
-test('una referencia válida con cliente inválido cierra la sesión del proveedor antes de liberar', async (t) => {
-  const m = await montar(t, { proveedor: crearProveedor({ respuesta: { referencia: 'ref-parcial', cliente: { url: 'http://x.example.test' } } }) });
-  assert.equal((await m.abrir(await m.usuario())).estado, 503);
-  assert.deepEqual([m.proveedor.cierres.map((c) => c.referencia), m.libro.por('ia_liberacion').length], [['ref-parcial'], 1]);
+test('cualquier campo de cliente que devuelva el proveedor se ignora: la respuesta solo lleva la ruta del Backend y el ticket', async (t) => {
+  const m = await montar(t, { proveedor: crearProveedor({ respuesta: { referencia: 'ref-parcial', cliente: { url: 'http://x.example.test', secreto_efimero: 'ek-no-debe-salir' } } }) });
+  const r = await m.abrir(await m.usuario());
+  assert.equal(r.estado, 201);
+  assert.deepEqual(Object.keys(r.cuerpo.cliente).sort(), ['ruta', 'ticket']);
+  assert.equal(JSON.stringify(r.cuerpo).includes('ek-no-debe-salir') || JSON.stringify(r.cuerpo).includes('x.example.test'), false);
 });
 
 test('si falla el registro del evento de creación responde 503 no_disponible, cierra al proveedor, libera la reserva y no deja sesión activa', async (t) => {

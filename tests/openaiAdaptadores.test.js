@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { ErrorAdministracion } from '../src/services/administracionService.js';
 import { crearAsistentesService } from '../src/services/asistentesService.js';
-import { MODELO_TEXTO_PREDETERMINADO, MODELO_TRANSCRIPCION_PREDETERMINADO, MODELO_VOZ_PREDETERMINADO, TARIFAS_MODELO, costoTextoMicro, costoTranscripcionMicro, crearAdaptadoresOpenAI, crearEstimadorCostoOpenAI, estimadorDeAdaptadores, microATextoUsd } from '../src/services/openaiAdaptadoresService.js';
+import { abrirOpenAIDoble, esperarHasta } from './dobles/openaiRealtimeDoble.js';
+import { MODELO_TEXTO_PREDETERMINADO, MODELO_TRANSCRIPCION_PREDETERMINADO, MODELO_VOZ_PREDETERMINADO, TARIFAS_MODELO, URL_REALTIME_BACKEND, costoTextoMicro, costoTranscripcionMicro, crearAdaptadoresOpenAI, crearEstimadorCostoOpenAI, estimadorDeAdaptadores, microATextoUsd } from '../src/services/openaiAdaptadoresService.js';
 
 const CLAVE = 'sk-ficticia-NO-REAL-0123456789abcdef';
 const ENTORNO = Object.freeze({ LICORERIA_OPENAI_API_KEY: CLAVE });
@@ -253,7 +254,6 @@ test('errores del proveedor 401, 403, 429, 5xx, red, timeout y AbortError se map
     };
     await assert.rejects(adaptadores.generador.generar(entradaTexto()), comprobar);
     await assert.rejects(adaptadores.transcriptor.transcribir({ audio: WEBM, duracionMs: 1000 }), comprobar);
-    await assert.rejects(adaptadores.proveedorVozTiempoReal.crearSesion({ idSesion: 'a'.repeat(32), instrucciones: 'x', duracionMaximaMs: 1000, vigenteHasta: new Date(Date.now() + 60000) }), comprobar);
   }
   assert.equal(salidas.some((linea) => linea.includes(CLAVE)), false);
 });
@@ -321,90 +321,169 @@ test('transcripción: entradas inválidas, formato desconocido y respuesta sin t
   assert.equal((await vacia.transcriptor.transcribir({ audio: WEBM, duracionMs: 1000 })).texto, '');
 });
 
-test('voz en tiempo real: crea un secreto efímero, no devuelve la clave permanente y cierra con las unidades de la duración', async () => {
+const DATOS_SESION = (idSesion, extra = {}) => ({ idSesion, asistente: 'aac-001', instrucciones: 'Eres el asistente.', duracionMaximaMs: 120000, vigenteHasta: new Date(Date.now() + 300000), ...extra });
+
+test('voz en tiempo real: crearSesion no usa la red ni devuelve secretos; conectar abre el WebSocket del Backend con la clave, envía el session.update fijo y cerrar devuelve las unidades de la duración', async (t) => {
+  const openai = await abrirOpenAIDoble(t);
   let reloj = 1000000;
-  const fetchImpl = crearFetch(() => respuestaJson({ value: 'ek_efimero_ficticio_123', expires_at: 1, session: { type: 'realtime' } }));
-  const { proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl, ahora: () => reloj });
+  const fetchImpl = crearFetch(() => { throw new Error('sin fetch'); });
+  const { proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl, ahora: () => reloj, urlRealtime: openai.url });
   const idSesion = 'b'.repeat(32);
-  const creada = await proveedorVozTiempoReal.crearSesion({ idSesion, asistente: 'aac-001', instrucciones: 'Eres el asistente.', duracionMaximaMs: 120000, vigenteHasta: new Date(reloj + 300000) });
-  assert.deepEqual(creada, { referencia: idSesion, cliente: { url: 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini', secreto_efimero: 'ek_efimero_ficticio_123' } });
+  const creada = await proveedorVozTiempoReal.crearSesion(DATOS_SESION(idSesion));
+  assert.deepEqual(creada, { referencia: idSesion });
   assert.equal(JSON.stringify(creada).includes(CLAVE), false);
-  const { url, opciones } = fetchImpl.llamadas[0];
-  assert.equal(url, 'https://api.openai.com/v1/realtime/client_secrets');
-  assert.equal(opciones.headers.Authorization, `Bearer ${CLAVE}`);
-  const cuerpo = JSON.parse(opciones.body);
-  assert.deepEqual(cuerpo.expires_after, { anchor: 'created_at', seconds: 300 });
-  assert.equal(cuerpo.session.type, 'realtime');
-  assert.equal(cuerpo.session.model, 'gpt-realtime-2.1-mini');
-  assert.equal(cuerpo.session.instructions, 'Eres el asistente.');
+  assert.equal(openai.conexiones, 0);
+  const conexion = await proveedorVozTiempoReal.conectar({ idSesion, referencia: idSesion, instrucciones: 'Eres el asistente. Rechaza lo ajeno.' });
+  await esperarHasta(() => openai.recibidos.length === 1, { mensaje: 'session.update' });
+  assert.equal(openai.cabeceras[0].authorization, `Bearer ${CLAVE}`);
+  assert.equal(openai.urls[0], '/v1/realtime?model=gpt-realtime-2.1-mini');
+  const [actualizacion] = openai.recibidos;
+  assert.deepEqual(actualizacion, {
+    type: 'session.update',
+    session: {
+      type: 'realtime',
+      instructions: 'Eres el asistente. Rechaza lo ajeno.',
+      output_modalities: ['audio'],
+      max_output_tokens: 300,
+      audio: {
+        input: { format: { type: 'audio/pcm', rate: 24000 }, transcription: { model: MODELO_TRANSCRIPCION_PREDETERMINADO, language: 'es' }, turn_detection: { type: 'server_vad', create_response: false, interrupt_response: true } },
+        output: { format: { type: 'audio/pcm', rate: 24000 } }
+      },
+      tools: [],
+      tool_choice: 'none'
+    }
+  });
+  assert.equal(typeof conexion.enviar, 'function');
   reloj += 45000;
   assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion, referencia: idSesion }), { uso: { unidades: 45000 } });
   assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion, referencia: idSesion }), {});
   assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion: 'c'.repeat(32), referencia: 'x' }), {});
-  assert.equal(fetchImpl.llamadas.length, 1);
+  assert.equal(fetchImpl.llamadas.length, 0);
+  await esperarHasta(() => openai.ultimo().readyState === 3, { mensaje: 'cierre del upstream' });
   const larga = 'd'.repeat(32);
-  await proveedorVozTiempoReal.crearSesion({ idSesion: larga, instrucciones: 'x', duracionMaximaMs: 120000, vigenteHasta: new Date(reloj + 1000) });
-  assert.equal(JSON.parse(fetchImpl.llamadas[1].opciones.body).expires_after.seconds, 10);
+  await proveedorVozTiempoReal.crearSesion(DATOS_SESION(larga));
+  await proveedorVozTiempoReal.conectar({ idSesion: larga, referencia: larga, instrucciones: 'x' });
   reloj += 9999999;
   assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion: larga, referencia: larga }), { uso: { unidades: 120000 } });
-  reloj += 0;
   const otra = 'e'.repeat(32);
-  await proveedorVozTiempoReal.crearSesion({ idSesion: otra, instrucciones: 'x', duracionMaximaMs: 120000, vigenteHasta: new Date(reloj + 99999999) });
-  assert.equal(JSON.parse(fetchImpl.llamadas[2].opciones.body).expires_after.seconds, 7200);
-  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion: otra, referencia: otra }), { uso: { unidades: 1 } });
+  await proveedorVozTiempoReal.crearSesion(DATOS_SESION(otra));
+  await proveedorVozTiempoReal.conectar({ idSesion: otra, referencia: otra, instrucciones: 'x' });
+  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion: otra }), { uso: { unidades: 1 } });
 });
 
-test('voz en tiempo real: lee value como secreto efímero y session.id como referencia, sin devolver nada más de la respuesta', async () => {
-  let reloj = 5000000;
-  const respuesta = { value: 'ek_efimero_ficticio_456', expires_at: 1790000000, session: { id: 'sess_proveedor_001', type: 'realtime', model: 'gpt-realtime-2.1-mini', instructions: 'otras', client_secret: 'no-debe-salir' }, extra: 'no-debe-salir' };
-  const fetchImpl = crearFetch(() => respuestaJson(respuesta));
-  const { proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl, ahora: () => reloj });
+test('voz en tiempo real: una sesión que nunca se conectó cierra con cero unidades y la referencia es siempre el identificador propio', async (t) => {
+  const openai = await abrirOpenAIDoble(t);
+  const { proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch(() => respuestaJson({})), urlRealtime: openai.url });
   const idSesion = 'a1'.repeat(16);
-  const creada = await proveedorVozTiempoReal.crearSesion({ idSesion, instrucciones: 'Eres el asistente.', duracionMaximaMs: 120000, vigenteHasta: new Date(reloj + 300000) });
-  assert.deepEqual(creada, { referencia: 'sess_proveedor_001', cliente: { url: 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini', secreto_efimero: 'ek_efimero_ficticio_456' } });
-  assert.equal(JSON.stringify(creada).includes('no-debe-salir'), false);
-  assert.equal(JSON.stringify(creada).includes(CLAVE), false);
-  reloj += 20000;
-  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion, referencia: 'sess_proveedor_001' }), { uso: { unidades: 20000 } });
-  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion, referencia: 'sess_proveedor_001' }), {});
-  const otra = 'b2'.repeat(16);
-  await proveedorVozTiempoReal.crearSesion({ idSesion: otra, instrucciones: 'x', duracionMaximaMs: 120000, vigenteHasta: new Date(reloj + 300000) });
-  reloj += 7000;
-  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion: otra }), { uso: { unidades: 7000 } });
-  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion: otra }), {});
-  for (const session of [undefined, {}, { id: '' }, { id: 5 }, { id: 'con\nsalto' }, { id: ' espacio' }, { id: 'ek_efimero_ficticio_456' }, { id: 'x'.repeat(300) }]) {
-    const adaptador = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch(() => respuestaJson({ value: 'ek_efimero_ficticio_456', session })), ahora: () => reloj }).proveedorVozTiempoReal;
-    const sinReferencia = await adaptador.crearSesion({ idSesion, instrucciones: 'x', duracionMaximaMs: 1000, vigenteHasta: new Date(reloj + 60000) });
-    assert.equal(sinReferencia.referencia, idSesion, JSON.stringify(session));
-    assert.deepEqual(Object.keys(sinReferencia).sort(), ['cliente', 'referencia']);
-  }
+  assert.deepEqual(await proveedorVozTiempoReal.crearSesion(DATOS_SESION(idSesion, { vigenteHasta: new Date(Date.now() + 60000) })), { referencia: idSesion });
+  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion, referencia: idSesion }), { uso: { unidades: 0 } });
+  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion, referencia: idSesion }), {});
+  assert.equal(openai.conexiones, 0);
 });
 
-test('voz en tiempo real: sin secreto válido, con la clave permanente como secreto o con entradas inválidas responde 503 sin registrar sesión', async () => {
-  const entrada = { idSesion: 'f'.repeat(32), instrucciones: 'x', duracionMaximaMs: 1000, vigenteHasta: new Date(Date.now() + 60000) };
-  for (const cuerpo of [{}, { value: '' }, { value: 5 }, { value: CLAVE }, { value: ' x' }, { value: 'a\nb' }, { value: 'a'.repeat(3000) }]) {
-    const { proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch(() => respuestaJson(cuerpo)) });
-    await assert.rejects(proveedorVozTiempoReal.crearSesion(entrada), (error) => error.estado === 503 && error.codigo === 'respuesta_no_valida' && !volcado(error).includes(CLAVE), JSON.stringify(Object.keys(cuerpo)));
-    assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion: entrada.idSesion, referencia: entrada.idSesion }), {});
-  }
-  const fetchImpl = crearFetch(() => respuestaJson({ value: 'ek' }));
-  const { proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl });
+test('voz en tiempo real: entradas inválidas, conexión duplicada o sin crear, y fallos del proveedor responden 503 sin la clave y sin dejar la sesión a medias', async (t) => {
+  const salidas = capturarSalidas(t);
+  const openai = await abrirOpenAIDoble(t);
+  const fetchImpl = crearFetch(() => respuestaJson({}));
+  const { proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl, urlRealtime: openai.url });
+  const entrada = DATOS_SESION('f'.repeat(32));
   for (const cambio of [{ idSesion: '' }, { instrucciones: '' }, { duracionMaximaMs: 0 }, { vigenteHasta: 'mañana' }, { vigenteHasta: new Date('x') }]) {
     await assert.rejects(proveedorVozTiempoReal.crearSesion({ ...entrada, ...cambio }), { estado: 503, codigo: 'entrada_no_valida' });
   }
-  assert.equal(fetchImpl.llamadas.length, 0);
+  await assert.rejects(proveedorVozTiempoReal.crearSesion(), { estado: 503, codigo: 'entrada_no_valida' });
+  await assert.rejects(proveedorVozTiempoReal.conectar({ idSesion: entrada.idSesion, instrucciones: 'x' }), { estado: 503, codigo: 'entrada_no_valida' });
+  await proveedorVozTiempoReal.crearSesion(entrada);
+  await assert.rejects(proveedorVozTiempoReal.conectar({ idSesion: entrada.idSesion, instrucciones: '' }), { estado: 503, codigo: 'entrada_no_valida' });
+  await proveedorVozTiempoReal.conectar({ idSesion: entrada.idSesion, referencia: entrada.idSesion, instrucciones: 'x' });
+  await assert.rejects(proveedorVozTiempoReal.conectar({ idSesion: entrada.idSesion, instrucciones: 'x' }), { estado: 503, codigo: 'entrada_no_valida' });
+  assert.equal(openai.conexiones, 1);
+  await proveedorVozTiempoReal.cerrar({ idSesion: entrada.idSesion });
+
+  const rechazado = await abrirOpenAIDoble(t, { rechazarConexion: true });
+  const adaptadorRechazado = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl, urlRealtime: rechazado.url }).proveedorVozTiempoReal;
+  const idRechazada = '1'.repeat(32);
+  await adaptadorRechazado.crearSesion(DATOS_SESION(idRechazada));
+  await assert.rejects(adaptadorRechazado.conectar({ idSesion: idRechazada, instrucciones: 'x' }), (error) => error.estado === 503 && error.codigo === 'proveedor_no_disponible' && !volcado(error).includes(CLAVE));
+  assert.deepEqual(await adaptadorRechazado.cerrar({ idSesion: idRechazada }), { uso: { unidades: 0 } });
+
+  const cerrado = await abrirOpenAIDoble(t);
+  const urlCerrada = cerrado.url;
+  await cerrado.cerrar();
+  const adaptadorCerrado = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl, urlRealtime: urlCerrada }).proveedorVozTiempoReal;
+  const idCerrada = '2'.repeat(32);
+  await adaptadorCerrado.crearSesion(DATOS_SESION(idCerrada));
+  await assert.rejects(adaptadorCerrado.conectar({ idSesion: idCerrada, instrucciones: 'x' }), (error) => error.codigo === 'proveedor_no_disponible' && !volcado(error).includes(CLAVE));
+
+  const controlador = new AbortController();
+  const adaptadorCancelado = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl, urlRealtime: openai.url }).proveedorVozTiempoReal;
+  const idCancelada = '3'.repeat(32);
+  await adaptadorCancelado.crearSesion(DATOS_SESION(idCancelada));
+  controlador.abort();
+  await assert.rejects(adaptadorCancelado.conectar({ idSesion: idCancelada, instrucciones: 'x', signal: controlador.signal }), { codigo: 'proveedor_cancelado' });
+  assert.equal(salidas.some((linea) => linea.includes(CLAVE)), false);
 });
 
-test('nunca se llama a fetch con una URL fuera de https://api.openai.com/ en ninguna operación ni con errores', async () => {
-  const fetchImpl = crearFetch((url) => (url.endsWith('/responses') ? respuestaTexto('ok') : url.endsWith('/transcriptions') ? respuestaJson({ text: 'hola' }) : url.endsWith('/client_secrets') ? respuestaJson({ value: 'ek' }) : respuestaJson({}, 500)));
-  const { generador, transcriptor, proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TEXTO: 'modelo.com/x' }, fetchImpl });
+test('voz en tiempo real: la conexión entrega solo eventos JSON válidos, ignora binarios y texto inválido, envía al proveedor y avisa la caída', async (t) => {
+  const openai = await abrirOpenAIDoble(t);
+  const { proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch(() => respuestaJson({})), urlRealtime: openai.url });
+  const idSesion = '4'.repeat(32);
+  await proveedorVozTiempoReal.crearSesion(DATOS_SESION(idSesion));
+  const conexion = await proveedorVozTiempoReal.conectar({ idSesion, instrucciones: 'x' });
+  const eventos = [];
+  let cierres = 0;
+  conexion.alEvento((evento) => eventos.push(evento));
+  conexion.alEvento(() => { throw new Error('manejador roto'); });
+  conexion.alCerrar(() => { cierres += 1; });
+  conexion.alCerrar(() => { throw new Error('manejador roto'); });
+  conexion.alEvento('no es función');
+  openai.ultimo().send(JSON.stringify({ type: 'session.created' }));
+  openai.ultimo().send('no es json');
+  openai.ultimo().send(JSON.stringify([1]));
+  openai.ultimo().send(JSON.stringify({ sin: 'tipo' }));
+  openai.ultimo().send(Buffer.from([1, 2, 3]));
+  openai.ultimo().send(JSON.stringify({ type: 'response.done' }));
+  await esperarHasta(() => eventos.length === 2, { mensaje: 'eventos' });
+  assert.deepEqual(eventos.map((evento) => evento.type), ['session.created', 'response.done']);
+  assert.equal(conexion.enviar({ type: 'input_audio_buffer.commit' }), true);
+  await esperarHasta(() => openai.tipos().includes('input_audio_buffer.commit'), { mensaje: 'envío' });
+  openai.caerUpstream();
+  await esperarHasta(() => cierres === 1, { mensaje: 'caída' });
+  assert.equal(conexion.enviar({ type: 'x' }), false);
+  const cierre = await proveedorVozTiempoReal.cerrar({ idSesion });
+  assert.equal(cierre.uso.unidades >= 1, true);
+  assert.deepEqual(await proveedorVozTiempoReal.cerrar({ idSesion }), {});
+});
+
+test('nunca se llama a fetch con una URL fuera de https://api.openai.com/ y la voz solo usa el WebSocket hacia el proveedor, sin fetch', async (t) => {
+  const openai = await abrirOpenAIDoble(t);
+  const fetchImpl = crearFetch((url) => (url.endsWith('/responses') ? respuestaTexto('ok') : url.endsWith('/transcriptions') ? respuestaJson({ text: 'hola' }) : respuestaJson({}, 500)));
+  const { generador, transcriptor, proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_TEXTO: 'modelo.com/x' }, fetchImpl, urlRealtime: openai.url });
   await generador.generar(entradaTexto());
   await transcriptor.transcribir({ audio: WEBM, duracionMs: 2000 });
-  await proveedorVozTiempoReal.crearSesion({ idSesion: 'a'.repeat(32), instrucciones: 'x', duracionMaximaMs: 1000, vigenteHasta: new Date(Date.now() + 60000) });
+  await proveedorVozTiempoReal.crearSesion(DATOS_SESION('a'.repeat(32), { vigenteHasta: new Date(Date.now() + 60000) }));
+  await proveedorVozTiempoReal.conectar({ idSesion: 'a'.repeat(32), instrucciones: 'x' });
   await proveedorVozTiempoReal.cerrar({ idSesion: 'a'.repeat(32), referencia: 'a'.repeat(32) });
-  assert.equal(fetchImpl.llamadas.length, 3);
+  assert.equal(fetchImpl.llamadas.length, 2);
   for (const { url } of fetchImpl.llamadas) assert.equal(url.startsWith('https://api.openai.com/'), true, url);
-  assert.deepEqual(fetchImpl.llamadas.map(({ url }) => url), ['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/audio/transcriptions', 'https://api.openai.com/v1/realtime/client_secrets']);
+  assert.deepEqual(fetchImpl.llamadas.map(({ url }) => url), ['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/audio/transcriptions']);
+  assert.equal(openai.conexiones, 1);
+});
+
+test('la URL del proveedor de voz por defecto es wss://api.openai.com/v1/realtime y los adaptadores validan las dependencias de conexión', () => {
+  assert.equal(URL_REALTIME_BACKEND, 'wss://api.openai.com/v1/realtime');
+  for (const cambio of [{ crearConexion: 5 }, { urlRealtime: 5 }]) assert.throws(() => crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl: crearFetch(() => respuestaJson({})), ...cambio }), TypeError, JSON.stringify(Object.keys(cambio)));
+});
+
+test('con una fábrica de conexión inyectada la URL lleva el modelo seleccionado y la clave solo viaja en la cabecera de autorización', async () => {
+  const capturas = [];
+  const crearConexion = (url, opciones) => { capturas.push({ url, opciones }); throw new Error(`no conecta ${CLAVE}`); };
+  const { proveedorVozTiempoReal } = crearAdaptadoresOpenAI({ entorno: { ...ENTORNO, LICORERIA_OPENAI_MODELO_VOZ: 'gpt-realtime-2.1-mini' }, fetchImpl: crearFetch(() => respuestaJson({})), crearConexion });
+  const idSesion = '5'.repeat(32);
+  await proveedorVozTiempoReal.crearSesion(DATOS_SESION(idSesion));
+  await assert.rejects(proveedorVozTiempoReal.conectar({ idSesion, instrucciones: 'x' }), (error) => error.codigo === 'proveedor_no_disponible' && !volcado(error).includes(CLAVE));
+  assert.equal(capturas[0].url, 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini');
+  assert.deepEqual(capturas[0].opciones.headers, { Authorization: `Bearer ${CLAVE}` });
+  assert.equal(capturas[0].url.includes(CLAVE), false);
 });
 
 function montarServicio({ adaptadores, presupuestoNulo = false } = {}) {
@@ -429,8 +508,9 @@ const ACTOR = Object.freeze({ id_usuario: '7', rol: 'Usuario' });
 
 test('integración con asistentesService: texto, voz grabada y voz en tiempo real concilian con las unidades reales y no filtran la clave', async (t) => {
   const salidas = capturarSalidas(t);
-  const fetchImpl = crearFetch((url) => (url.endsWith('/responses') ? respuestaTexto('El vino tinto cuesta 12.50.') : url.endsWith('/transcriptions') ? respuestaJson({ text: 'precio del vino tinto' }) : respuestaJson({ value: 'ek_efimero_ficticio_123' })));
-  const m = montarServicio({ adaptadores: crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl }) });
+  const openai = await abrirOpenAIDoble(t);
+  const fetchImpl = crearFetch((url) => (url.endsWith('/responses') ? respuestaTexto('El vino tinto cuesta 12.50.') : url.endsWith('/transcriptions') ? respuestaJson({ text: 'precio del vino tinto' }) : respuestaJson({}, 500)));
+  const m = montarServicio({ adaptadores: crearAdaptadoresOpenAI({ entorno: ENTORNO, fetchImpl, urlRealtime: openai.url }) });
   const texto = await m.servicio.consultar(ACTOR, 'aac-001', { mensaje: 'precio del vino tinto' });
   assert.deepEqual(texto, { respuesta: 'El vino tinto cuesta 12.50.', asistente: 'aac-001', origen: 'asistente_ia' });
   assert.deepEqual(m.conciliaciones.at(-1), { id: '1'.repeat(32), real: 1200 });
@@ -438,9 +518,11 @@ test('integración con asistentesService: texto, voz grabada y voz en tiempo rea
   assert.equal(voz.origen, 'asistente_ia');
   assert.deepEqual(m.conciliaciones.map(({ real }) => real), [1200, 4000, 1200]);
   const abierta = await m.servicio.abrirSesionVoz(ACTOR, 'aac-001');
-  assert.equal(abierta.cliente.secreto_efimero, 'ek_efimero_ficticio_123');
-  assert.equal(abierta.cliente.url.startsWith('wss://api.openai.com/'), true);
-  assert.equal(JSON.stringify(abierta).includes(CLAVE), false);
+  assert.deepEqual(Object.keys(abierta.cliente).sort(), ['ruta', 'ticket']);
+  assert.equal(JSON.stringify(abierta).includes(CLAVE) || JSON.stringify(abierta).includes('api.openai.com'), false);
+  await m.servicio.autorizarConexionVoz({ asistente: 'aac-001', idSesion: abierta.id_sesion, ticket: abierta.cliente.ticket });
+  await m.servicio.conectarProveedorVoz(abierta.id_sesion);
+  assert.equal(openai.conexiones, 1);
   const cerrada = await m.servicio.cerrarSesionVoz(ACTOR, 'aac-001', abierta.id_sesion);
   assert.deepEqual(cerrada, { id_sesion: abierta.id_sesion, estado: 'cerrada', idempotente: false });
   assert.equal(m.conciliaciones.length, 4);
@@ -477,7 +559,8 @@ test('el arranque compone los adaptadores solo si existen y el servicio nuevo no
   assert.equal(arranque.includes('...(adaptadoresIa ?? {})'), true);
   assert.equal(/LICORERIA_OPENAI|OPENAI_API_KEY/.test(arranque), false);
   const fuente = await readFile(new URL('../src/services/openaiAdaptadoresService.js', import.meta.url), 'utf8');
-  assert.equal(/process\.env|OPENAI_API_KEY|console\.|writeFile|createWriteStream|node:fs|node:http|node:net|WebSocket/.test(fuente.replace('LICORERIA_OPENAI_API_KEY', '')), false);
+  assert.equal(/process\.env|OPENAI_API_KEY|console\.|writeFile|createWriteStream|node:fs|node:http|node:net/.test(fuente.replace('LICORERIA_OPENAI_API_KEY', '')), false);
+  assert.equal(/client_secrets|secreto_efimero|secreto efimero|URL_SECRETOS|URL_CLIENTE/i.test(fuente), false);
   assert.equal([...fuente.matchAll(/https?:\/\/[^'`"\s)]+|wss:\/\/[^'`"\s)]+/g)].every(([direccion]) => direccion.startsWith('https://api.openai.com/') || direccion.startsWith('wss://api.openai.com/')), true);
-  assert.deepEqual([...fuente.matchAll(/^import .* from '(.*)';$/gm)].map((c) => c[1]).sort(), ['../utils/audioMensaje.js', './administracionService.js']);
+  assert.deepEqual([...fuente.matchAll(/^import .* from '(.*)';$/gm)].map((c) => c[1]).sort(), ['../utils/audioMensaje.js', './administracionService.js', 'ws']);
 });

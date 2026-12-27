@@ -1,11 +1,14 @@
+import { WebSocket } from 'ws';
+
 import { ErrorAdministracion } from './administracionService.js';
 import { detectarTipoAudio } from '../utils/audioMensaje.js';
 
 export const ORIGEN_OPENAI = 'https://api.openai.com/';
 export const URL_RESPONSES_INSTRUCCIONES_SEPARADAS_Y_STORE_FALSE = 'https://api.openai.com/v1/responses';
 export const URL_TRANSCRIPCIONES = 'https://api.openai.com/v1/audio/transcriptions';
-export const URL_SECRETOS_EFIMEROS_REALTIME = 'https://api.openai.com/v1/realtime/client_secrets';
-export const URL_CLIENTE_REALTIME = 'wss://api.openai.com/v1/realtime';
+export const URL_REALTIME_BACKEND = 'wss://api.openai.com/v1/realtime';
+export const FORMATO_AUDIO_VOZ = Object.freeze({ type: 'audio/pcm', rate: 24000 });
+export const MAXIMO_BYTES_EVENTO_PROVEEDOR = 1048576;
 export const MODELO_TEXTO_PREDETERMINADO = 'gpt-6.1-terra';
 export const MODELO_TRANSCRIPCION_PREDETERMINADO = 'gpt-transcribe';
 export const MODELO_VOZ_PREDETERMINADO = 'gpt-realtime-2.1-mini';
@@ -23,10 +26,7 @@ export const TARIFAS_MODELO = Object.freeze({
   'gpt-realtime-2.1-mini': Object.freeze({ tipo: 'voz', usdPorMinutoCota: 0.06, microPorMilisegundo: MICRO_POR_MILISEGUNDO_VOZ_TIEMPO_REAL_COTA_CONSERVADORA_USD_006_POR_MINUTO })
 });
 
-const MINIMO_SEGUNDOS_SECRETO = 10;
-const MAXIMO_SEGUNDOS_SECRETO = 7200;
-const MAXIMO_SECRETO = 2048;
-const MAXIMO_REFERENCIA = 256;
+const ABIERTO = 1;
 const FORMATO_MODELO = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const CONTROL = /\p{Cc}/u;
 const TIPOS_AUDIO = Object.freeze({
@@ -129,10 +129,12 @@ function respuestaConforme(texto) {
   return typeof texto === 'string' && texto.isWellFormed() && texto.trim() !== '' && [...texto.trim()].length <= MAXIMO_CARACTERES_RESPUESTA;
 }
 
-export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, ahora = () => Date.now(), tiempoMaximoMs = TIEMPO_MAXIMO_PREDETERMINADO_MS } = {}) {
+const crearConexionPredeterminada = (url, opciones) => new WebSocket(url, opciones);
+
+export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, ahora = () => Date.now(), tiempoMaximoMs = TIEMPO_MAXIMO_PREDETERMINADO_MS, crearConexion = crearConexionPredeterminada, urlRealtime = URL_REALTIME_BACKEND } = {}) {
   const clave = entorno?.LICORERIA_OPENAI_API_KEY;
   if (!claveValida(clave)) return undefined;
-  if (typeof fetchImpl !== 'function' || typeof ahora !== 'function' || !Number.isSafeInteger(tiempoMaximoMs) || tiempoMaximoMs < 1) throw new TypeError('Dependencias de los adaptadores de OpenAI incompletas.');
+  if (typeof fetchImpl !== 'function' || typeof ahora !== 'function' || typeof crearConexion !== 'function' || typeof urlRealtime !== 'string' || !Number.isSafeInteger(tiempoMaximoMs) || tiempoMaximoMs < 1) throw new TypeError('Dependencias de los adaptadores de OpenAI incompletas.');
 
   const modeloTexto = modeloDe(entorno.LICORERIA_OPENAI_MODELO_TEXTO, MODELO_TEXTO_PREDETERMINADO);
   const modeloTranscripcion = modeloDe(entorno.LICORERIA_OPENAI_MODELO_TRANSCRIPCION, MODELO_TRANSCRIPCION_PREDETERMINADO);
@@ -206,31 +208,176 @@ export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, 
   const sesionesVoz = new Map();
   const referenciasPorSesion = new Map();
 
-  async function crearSesion({ idSesion, instrucciones, duracionMaximaMs, vigenteHasta, signal } = {}) {
+  async function crearSesion({ idSesion, instrucciones, duracionMaximaMs, vigenteHasta } = {}) {
     if (typeof idSesion !== 'string' || idSesion === '' || typeof instrucciones !== 'string' || instrucciones.trim() === '' || !Number.isSafeInteger(duracionMaximaMs) || duracionMaximaMs < 1 || !(vigenteHasta instanceof Date) || Number.isNaN(vigenteHasta.getTime())) throw falla('entrada_no_valida');
-    const inicio = ahora();
-    const segundos = Math.min(MAXIMO_SEGUNDOS_SECRETO, Math.max(MINIMO_SEGUNDOS_SECRETO, Math.ceil((vigenteHasta.getTime() - inicio) / 1000)));
-    const cuerpo = await llamar(URL_SECRETOS_EFIMEROS_REALTIME, {
-      json: {
-        expires_after: { anchor: 'created_at', seconds: segundos },
-        session: { type: 'realtime', model: modeloVoz, instructions: instrucciones, max_output_tokens: MAXIMO_TOKENS_SALIDA }
+    sesionesVoz.set(idSesion, { inicio: null, duracionMaximaMs, socket: null, conexion: null });
+    referenciasPorSesion.set(idSesion, idSesion);
+    return { referencia: idSesion };
+  }
+
+  const sesionDeVoz = (idSesion, referencia) => {
+    const llave = typeof referencia === 'string' && sesionesVoz.has(referencia) ? referencia : referenciasPorSesion.get(idSesion);
+    return { llave, sesion: sesionesVoz.get(llave) };
+  };
+
+  const actualizacionDeSesion = (instrucciones) => ({
+    type: 'session.update',
+    session: {
+      type: 'realtime',
+      instructions: instrucciones,
+      output_modalities: ['audio'],
+      max_output_tokens: MAXIMO_TOKENS_SALIDA,
+      audio: {
+        input: {
+          format: { ...FORMATO_AUDIO_VOZ },
+          transcription: { model: modeloTranscripcion, language: 'es' },
+          turn_detection: { type: 'server_vad', create_response: false, interrupt_response: true }
+        },
+        output: { format: { ...FORMATO_AUDIO_VOZ } }
+      },
+      tools: [],
+      tool_choice: 'none'
+    }
+  });
+
+  function envolverConexion(socket, sesion) {
+    const manejadoresEvento = [];
+    const manejadoresCierre = [];
+    let cerrada = false;
+    const avisarCierre = () => {
+      if (cerrada) return;
+      cerrada = true;
+      for (const manejador of manejadoresCierre) {
+        try {
+          manejador();
+        } catch {
+          continue;
+        }
       }
-    }, signal);
-    const secreto = cuerpo.value;
-    if (typeof secreto !== 'string' || secreto === '' || secreto.length > MAXIMO_SECRETO || secreto !== secreto.trim() || CONTROL.test(secreto) || secreto === clave) throw falla('respuesta_no_valida');
-    const idProveedor = cuerpo.session?.id;
-    const referencia = typeof idProveedor === 'string' && idProveedor !== '' && idProveedor.length <= MAXIMO_REFERENCIA && idProveedor === idProveedor.trim() && !CONTROL.test(idProveedor) && idProveedor !== secreto && idProveedor !== clave ? idProveedor : idSesion;
-    sesionesVoz.set(referencia, { inicio, duracionMaximaMs });
-    referenciasPorSesion.set(idSesion, referencia);
-    return { referencia, cliente: { url: `${URL_CLIENTE_REALTIME}?model=${encodeURIComponent(modeloVoz)}`, secreto_efimero: secreto } };
+    };
+    socket.on('message', (datos, esBinario) => {
+      if (esBinario === true) return;
+      let evento;
+      try {
+        evento = JSON.parse(datos.toString('utf8'));
+      } catch {
+        return;
+      }
+      if (evento === null || typeof evento !== 'object' || Array.isArray(evento) || typeof evento.type !== 'string') return;
+      for (const manejador of manejadoresEvento) {
+        try {
+          manejador(evento);
+        } catch {
+          continue;
+        }
+      }
+    });
+    socket.on('close', avisarCierre);
+    socket.on('error', () => {});
+    const conexion = Object.freeze({
+      enviar(evento) {
+        if (cerrada || socket.readyState !== ABIERTO) return false;
+        try {
+          socket.send(JSON.stringify(evento));
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      alEvento(manejador) {
+        if (typeof manejador === 'function') manejadoresEvento.push(manejador);
+      },
+      alCerrar(manejador) {
+        if (typeof manejador === 'function') manejadoresCierre.push(manejador);
+      },
+      cerrar() {
+        if (sesion.conexion === conexion) sesion.conexion = null;
+        if (cerrada) return;
+        try {
+          socket.close(1000);
+        } catch {
+          socket.terminate?.();
+        }
+        const rezagado = setTimeout(() => { try { socket.terminate(); } catch { return; } }, 1000);
+        rezagado.unref?.();
+        avisarCierre();
+      }
+    });
+    return conexion;
+  }
+
+  async function conectar({ idSesion, referencia, instrucciones, signal } = {}) {
+    const { sesion } = sesionDeVoz(idSesion, referencia);
+    if (sesion === undefined || sesion.inicio !== null || sesion.socket !== null || typeof instrucciones !== 'string' || instrucciones.trim() === '') throw falla('entrada_no_valida');
+    if (signal?.aborted) throw falla('proveedor_cancelado');
+    const limite = AbortSignal.timeout(tiempoMaximoMs);
+    const combinada = signal === undefined || signal === null ? limite : AbortSignal.any([signal, limite]);
+    let socket;
+    try {
+      socket = crearConexion(`${urlRealtime}?model=${encodeURIComponent(modeloVoz)}`, { headers: { Authorization: `Bearer ${clave}` }, maxPayload: MAXIMO_BYTES_EVENTO_PROVEEDOR, handshakeTimeout: tiempoMaximoMs, perMessageDeflate: false });
+    } catch {
+      throw falla('proveedor_no_disponible');
+    }
+    sesion.socket = socket;
+    try {
+      await new Promise((resolver, rechazar) => {
+        const alAbortar = () => alFallar(limite.aborted ? 'proveedor_tiempo_agotado' : 'proveedor_cancelado');
+        const limpiar = () => {
+          combinada.removeEventListener('abort', alAbortar);
+          socket.removeListener('open', alAbrir);
+          socket.removeListener('error', alError);
+          socket.removeListener('close', alCerrar);
+        };
+        const alFallar = (codigo) => {
+          limpiar();
+          socket.on('error', () => {});
+          try {
+            socket.terminate();
+          } catch {
+            rechazar(falla(codigo));
+            return;
+          }
+          rechazar(falla(codigo));
+        };
+        const alAbrir = () => {
+          limpiar();
+          resolver();
+        };
+        const alError = () => alFallar('proveedor_no_disponible');
+        const alCerrar = () => alFallar('proveedor_no_disponible');
+        combinada.addEventListener('abort', alAbortar, { once: true });
+        socket.once('open', alAbrir);
+        socket.once('error', alError);
+        socket.once('close', alCerrar);
+      });
+    } catch (error) {
+      sesion.socket = null;
+      throw error;
+    }
+    sesion.inicio = ahora();
+    const conexion = envolverConexion(socket, sesion);
+    sesion.conexion = conexion;
+    if (!conexion.enviar(actualizacionDeSesion(instrucciones))) {
+      conexion.cerrar();
+      throw falla('proveedor_no_disponible');
+    }
+    return conexion;
   }
 
   async function cerrar({ idSesion, referencia } = {}) {
-    const llave = typeof referencia === 'string' && sesionesVoz.has(referencia) ? referencia : referenciasPorSesion.get(idSesion);
-    const sesion = sesionesVoz.get(llave);
+    const { llave, sesion } = sesionDeVoz(idSesion, referencia);
     if (sesion === undefined) return {};
     sesionesVoz.delete(llave);
     for (const [id, valor] of referenciasPorSesion) if (valor === llave) referenciasPorSesion.delete(id);
+    const { conexion, socket } = sesion;
+    sesion.conexion = null;
+    sesion.socket = null;
+    if (conexion !== null) conexion.cerrar();
+    else if (socket !== null) {
+      socket.on('error', () => {});
+      socket.terminate();
+    }
+    if (sesion.inicio === null) return { uso: { unidades: 0 } };
     const transcurrido = Math.max(1, Math.round(ahora() - sesion.inicio));
     return { uso: { unidades: Math.min(transcurrido, sesion.duracionMaximaMs) } };
   }
@@ -238,7 +385,7 @@ export function crearAdaptadoresOpenAI({ entorno, fetchImpl = globalThis.fetch, 
   const adaptadores = Object.freeze({
     generador: Object.freeze({ generar }),
     transcriptor: Object.freeze({ transcribir }),
-    proveedorVozTiempoReal: Object.freeze({ crearSesion, cerrar })
+    proveedorVozTiempoReal: Object.freeze({ crearSesion, conectar, cerrar })
   });
   estimadoresPorAdaptadores.set(adaptadores, estimador);
   return adaptadores;
