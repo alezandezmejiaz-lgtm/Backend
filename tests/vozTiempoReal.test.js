@@ -176,14 +176,19 @@ test('crea la sesión: 201 con id opaco, vencimiento corto, ruta de conexión y 
   assert.equal(soloLocal(m), true);
 });
 
-test('las tres rutas de asistente validan igual; aac-003 no tiene contenido aprobado y responde 503 asistente_no_configurado sin reservar', async (t) => {
+test('las tres rutas de asistente validan igual; aac-003 abre sesión con instrucciones de contenido aprobado y reserva la transcripción', async (t) => {
   const m = await montar(t);
   const token = await m.usuario();
   assert.equal((await m.abrir(token, 'aac-002')).estado, 201);
   const otro = await montar(t);
   const tokenOtro = await otro.usuario();
-  assert.deepEqual(resumen(await otro.abrir(tokenOtro, 'aac-003')), error(503, 'asistente_no_configurado'));
-  assert.deepEqual(sinEfectos(otro), [0, 0, 0]);
+  const soporte = await otro.abrir(tokenOtro, 'aac-003');
+  assert.deepEqual([soporte.estado, soporte.cuerpo.asistente, soporte.cuerpo.cliente.ruta], [201, 'aac-003', `/api/asistentes/aac-003/voz/sesiones/${soporte.cuerpo.id_sesion}/conexion`]);
+  assert.equal(otro.proveedor.creaciones[0].asistente, 'aac-003');
+  assert.equal(otro.proveedor.creaciones[0].instrucciones.includes('contenido aprobado'), true);
+  assert.deepEqual(otro.libro.por('ia_reserva').map((f) => [f.detalle.asistente, f.detalle.modalidad]), [['aac-003', 'transcripcion']]);
+  assert.deepEqual(resumen(await otro.abrir(tokenOtro, 'aac-003')), error(409, 'sesion_activa'));
+  assert.equal((await otro.cerrar(tokenOtro, soporte.cuerpo.id_sesion, 'aac-003')).estado, 200);
 });
 
 test('sin proveedor responde 503 asistente_no_configurado sin reservar y sin sesión activa; el cierre también', async (t) => {

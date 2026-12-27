@@ -16,7 +16,7 @@ import { VARIABLES_ASISTENTES_IA } from '../src/config/variablesAsistentesIa.js'
 
 const CLAVE = 'clave-ficticia-local-oficial';
 const HUELLAS = Object.freeze({
-  'scripts/arranqueServidor.js': '7cf4ca9550c01b972c1ebe6631b2d13966bb4c2dd81493be7aa5fa0b68d67067',
+  'scripts/arranqueServidor.js': '7fae1fbd6b844e2902b8867c4f82842bf04905cf102d9140a9e77d07a191cdec',
   'scripts/arranqueIntegracion.js': 'ec404058557a593b32975e71767486b8c2b1492492db3601e362841649ade633',
   'scripts/servidorPruebasAisladas.js': 'c77e174042aa905afa361d1694026da2b987878b9f266c652e9e44507e3f6f82'
 });

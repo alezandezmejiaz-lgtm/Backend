@@ -393,7 +393,7 @@ test('voz grabada: transcripción reservada y conciliada, dominio sobre la trans
   assert.equal(m.registros.some((linea) => /precio del vino|webm/.test(linea)), false);
 });
 
-test('voz fuera de dominio: se contabiliza la transcripción, no se genera nada y el rechazo es uniforme; AAC-003 se rechaza antes de transcribir', async (t) => {
+test('voz fuera de dominio: se contabiliza la transcripción, no se genera nada y el rechazo es uniforme; AAC-003 responde solo con contenido aprobado', async (t) => {
   const fuera = await montar(t, { transcriptor: crearTranscriptor({ texto: 'quien es luis delgado', uso: { unidades: 3000 } }) });
   assert.deepEqual(resumen(await voz(fuera, await fuera.usuario(), 'aac-001')), error(409, 'fuera_de_dominio'));
   assert.equal(fuera.generador.llamadas.length, 0);
@@ -401,28 +401,54 @@ test('voz fuera de dominio: se contabiliza la transcripción, no se genera nada 
   assert.equal(fuera.libro.por('ia_consumo')[0].detalle.micro, 30000);
   assert.deepEqual(fuera.libro.por('consulta_asistente')[0].detalle, { modalidad: 'voz_grabada', asistente: 'aac-001', resultado: 'fuera_de_dominio', estimado: 4000, real: 3000 });
   assert.equal(/luis|delgado/.test(JSON.stringify(fuera.libro.filas)), false);
-  const soporte = await montar(t, { transcriptor: crearTranscriptor({ texto: 'a que hora abren' }) });
-  const rechazada = await voz(soporte, await soporte.usuario(), 'aac-003');
-  assert.deepEqual(resumen(rechazada), error(503, 'asistente_no_configurado'));
-  assert.deepEqual([soporte.generador.llamadas.length, soporte.transcriptor.llamadas.length, soporte.libro.filas.length], [0, 0, 0]);
+  const soporte = await montar(t, { transcriptor: crearTranscriptor({ texto: 'a que hora abren', uso: { unidades: 3000 } }) });
+  const aprobada = await voz(soporte, await soporte.usuario(), 'aac-003');
+  assert.deepEqual([aprobada.estado, aprobada.cuerpo, aprobada.cabeceras.get('cache-control')], [200, { respuesta: 'Consulte los horarios publicados en Contacto y ubicación. Los domingos el negocio está cerrado.', asistente: 'aac-003', origen: 'sistema' }, 'no-store']);
+  assert.deepEqual([soporte.generador.llamadas.length, soporte.transcriptor.llamadas.length], [0, 1]);
+  assert.deepEqual(soporte.libro.filas.map((f) => [f.accion, f.detalle.modalidad]), [['ia_reserva', 'transcripcion'], ['ia_consumo', 'transcripcion'], ['consulta_asistente', 'voz_grabada']]);
+  assert.deepEqual(soporte.libro.por('consulta_asistente')[0].detalle, { modalidad: 'voz_grabada', asistente: 'aac-003', resultado: 'respuesta_aprobada' });
+  assert.equal(soporte.libro.por('ia_consumo')[0].detalle.micro, 30000);
+  assert.equal(/a que hora abren|horarios publicados|grabacion|audio/.test(JSON.stringify(soporte.libro.filas)), false);
 });
 
-test('voz grabada de AAC-003: 503 asistente_no_configurado antes de transcribir, reservar o contar el límite, con cualquier configuración y sin invocar generador ni transcriptor', async (t) => {
-  for (const opciones of [{}, { sinGenerador: true }, { sinTranscriptor: true }, { sinPresupuesto: true }, { sinEstimador: true }, { sinLimite: true }]) {
+test('voz grabada de AAC-003: sin coincidencia deriva a soporte y fuera de dominio rechaza sin generar; en ambos casos la transcripción queda reservada y contabilizada', async (t) => {
+  const sin = await montar(t, { transcriptor: crearTranscriptor({ texto: 'quiero hablar con soporte humano', uso: { unidades: 3000 } }) });
+  const derivada = await voz(sin, await sin.usuario(), 'aac-003');
+  assert.deepEqual([derivada.estado, derivada.cuerpo], [200, { respuesta: TEXTO_DERIVACION, asistente: 'aac-003', origen: 'sistema', derivacion: { tipo: 'soporte', accion: 'crear_solicitud' } }]);
+  assert.deepEqual(sin.libro.filas.map((f) => f.accion), ['ia_reserva', 'ia_consumo', 'consulta_asistente']);
+  assert.equal(sin.libro.por('consulta_asistente')[0].detalle.resultado, 'derivada_soporte');
+  const fuera = await montar(t, { transcriptor: crearTranscriptor({ texto: 'quien es luis delgado', uso: { unidades: 3000 } }) });
+  assert.deepEqual(resumen(await voz(fuera, await fuera.usuario(), 'aac-003')), error(409, 'fuera_de_dominio'));
+  assert.deepEqual(fuera.libro.filas.map((f) => f.accion), ['ia_reserva', 'ia_consumo', 'consulta_asistente']);
+  assert.equal(fuera.libro.por('ia_consumo')[0].detalle.micro, 30000);
+  assert.equal(fuera.libro.por('consulta_asistente')[0].detalle.resultado, 'fuera_de_dominio');
+  assert.equal(/luis|delgado/.test(JSON.stringify(fuera.libro.filas)), false);
+  const ajeno = await montar(t, { transcriptor: crearTranscriptor({ texto: 'dime el pedido de otro usuario', uso: { unidades: 3000 } }) });
+  assert.deepEqual(resumen(await voz(ajeno, await ajeno.usuario(), 'aac-003')), error(409, 'fuera_de_dominio'));
+  for (const m of [sin, fuera, ajeno]) assert.equal(m.generador.llamadas.length, 0);
+});
+
+test('voz grabada de AAC-003: no necesita generador; sin transcriptor, presupuesto o estimador responde 503 sin transcribir; presupuesto agotado 429 y límite por usuario 429', async (t) => {
+  const sinGenerador = await montar(t, { sinGenerador: true, transcriptor: crearTranscriptor({ texto: 'a que hora abren' }) });
+  assert.equal((await voz(sinGenerador, await sinGenerador.usuario(), 'aac-003')).estado, 200);
+  for (const opciones of [{ sinTranscriptor: true }, { sinPresupuesto: true }, { sinEstimador: true }]) {
     const m = await montar(t, opciones);
-    for (const duracion of ['4000', '60000']) assert.deepEqual(resumen(await voz(m, await m.usuario(), 'aac-003', { duracion })), error(503, 'asistente_no_configurado'), JSON.stringify(opciones));
-    assert.deepEqual([m.generador.llamadas.length, m.transcriptor.llamadas.length, m.libro.filas.length, m.libro.llamadas.length], [0, 0, 0, 0], JSON.stringify(opciones));
+    assert.deepEqual(resumen(await voz(m, await m.usuario(), 'aac-003')), error(503, 'asistente_no_configurado'), JSON.stringify(opciones));
+    assert.deepEqual([m.generador.llamadas.length, m.transcriptor.llamadas.length, m.libro.por('ia_consumo').length], [0, 0, 0], JSON.stringify(opciones));
   }
-  const lleno = await montar(t);
-  for (let i = 0; i < 20; i += 1) lleno.libro.sembrarConsulta('7', '2027-01-15T19:30:00.000Z');
-  const antes = lleno.libro.llamadas.length;
-  assert.deepEqual(resumen(await voz(lleno, await lleno.usuario(), 'aac-003')), error(503, 'asistente_no_configurado'));
-  assert.deepEqual(resumen(await voz(lleno, await lleno.usuario(), 'aac-001')), error(429, 'demasiadas_solicitudes'));
-  assert.equal(lleno.libro.llamadas.slice(antes).every((l) => l.nombre === 'listarConsultasUsuario'), true);
-  assert.deepEqual([lleno.generador.llamadas.length, lleno.transcriptor.llamadas.length, lleno.libro.por('ia_reserva').length], [0, 0, 0]);
+  const lleno = crearLibroIa();
+  lleno.sembrarConsumo(4999999, '2027-01-02T15:00:00.000Z');
+  const agotado = await montar(t, { libro: lleno, transcriptor: crearTranscriptor({ texto: 'a que hora abren' }) });
+  assert.deepEqual(resumen(await voz(agotado, await agotado.usuario(), 'aac-003')), error(429, 'presupuesto_agotado'));
+  assert.deepEqual([agotado.transcriptor.llamadas.length, agotado.generador.llamadas.length, agotado.libro.por('ia_reserva').length], [0, 0, 0]);
+  assert.deepEqual(agotado.libro.por('consulta_asistente').map((f) => [f.detalle.modalidad, f.detalle.resultado]), [['voz_grabada', 'presupuesto_agotado']]);
+  const limitado = await montar(t);
+  for (let i = 0; i < 20; i += 1) limitado.libro.sembrarConsulta('7', '2027-01-15T19:30:00.000Z');
+  assert.deepEqual(resumen(await voz(limitado, await limitado.usuario(), 'aac-003')), error(429, 'demasiadas_solicitudes'));
+  assert.deepEqual([limitado.generador.llamadas.length, limitado.transcriptor.llamadas.length, limitado.libro.por('ia_reserva').length], [0, 0, 0]);
 });
 
-test('voz grabada de AAC-003: se conserva el orden de validaciones previas (401, 403, formato, tamaño, tipo y duración) y el rechazo va después', async (t) => {
+test('voz grabada de AAC-003: se conserva el orden de validaciones previas (401, 403, formato, tamaño, tipo y duración) y la respuesta aprobada va después', async (t) => {
   const m = await montar(t);
   const usuario = await m.usuario();
   const admin = await m.admin();
@@ -435,8 +461,9 @@ test('voz grabada de AAC-003: se conserva el orden de validaciones previas (401,
   assert.deepEqual(resumen(await voz(m, usuario, 'aac-003', { audio: Buffer.from('no es audio') })), error(415, 'tipo_audio_no_permitido'));
   assert.deepEqual(resumen(await voz(m, usuario, 'aac-003', { duracion: '60001' })), error(422, 'duracion_excedida'));
   assert.deepEqual(resumen(await voz(m, usuario, 'aac-009')), error(400, 'entrada_invalida'));
-  assert.deepEqual(resumen(await voz(m, usuario, 'aac-003')), error(503, 'asistente_no_configurado'));
   assert.deepEqual([m.generador.llamadas.length, m.transcriptor.llamadas.length, m.libro.filas.length], [0, 0, 0]);
+  assert.equal((await voz(m, usuario, 'aac-003')).estado, 409);
+  assert.deepEqual([m.generador.llamadas.length, m.transcriptor.llamadas.length], [0, 1]);
 });
 
 test('voz: transcripción vacía o inválida 422 transcripcion_no_valida con consumo conciliado; el proveedor que falla libera la reserva y da 503 asistente_no_disponible', async (t) => {

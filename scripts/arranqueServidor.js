@@ -87,6 +87,7 @@ import { crearPresupuestoAsistentesRepository } from '../src/repositories/presup
 import { crearBarridoPeriodico, crearLimitePorUsuario, crearPresupuestoAsistentesService } from '../src/services/presupuestoAsistentesService.js';
 import { crearCatalogoPublicoRepository } from '../src/repositories/catalogoPublicoRepository.js';
 import { crearCatalogoPublicoService } from '../src/services/catalogoPublicoService.js';
+import { negocioDesdeFila } from '../src/config/contenidoSoporteAprobado.js';
 import { crearAsistentesService, crearProveedoresDeContexto, crearRegistroDeEventos } from '../src/services/asistentesService.js';
 import { crearPedidoConsultaService } from '../src/services/pedidoConsultaService.js';
 import { crearAdaptadoresOpenAI } from '../src/services/openaiAdaptadoresService.js';
@@ -440,7 +441,7 @@ export async function construirOpcionesComposicion({ sequelize, entorno = proces
     // Catalogo publico con existencias.
     catalogoService,
     catalogoPublico: catalogoPublicoServicio,
-    asistentes: crearAsistentesService({ proveedores: crearProveedoresDeContexto({ catalogoPublico: catalogoPublicoServicio, pedidoConsulta: crearPedidoConsultaService({ repositorio: pedidoConsultaRepository }) }), registrarEvento: crearRegistroDeEventos({ enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) }), presupuesto: presupuestoAsistentes, limitePorUsuario: crearLimitePorUsuario({ repositorio: presupuestoAsistentesRepository }), ...(adaptadoresIa ?? {}) }),
+    asistentes: crearAsistentesService({ proveedores: crearProveedoresDeContexto({ catalogoPublico: catalogoPublicoServicio, pedidoConsulta: crearPedidoConsultaService({ repositorio: pedidoConsultaRepository }), leerNegocio: async () => negocioDesdeFila(await repositorios.configuracion.leerConfiguracion()) }), registrarEvento: crearRegistroDeEventos({ enTransaccion: (trabajo) => sequelize.transaction(trabajo), crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) }), presupuesto: presupuestoAsistentes, limitePorUsuario: crearLimitePorUsuario({ repositorio: presupuestoAsistentesRepository }), ...(adaptadoresIa ?? {}) }),
     presupuestoAsistentes,
     push,
     // Transaccion gestionada de Sequelize.

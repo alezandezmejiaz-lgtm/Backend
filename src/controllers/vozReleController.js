@@ -2,7 +2,7 @@ import { WebSocketServer } from 'ws';
 
 import { MAXIMO_BYTES_MENSAJE_CLIENTE } from '../services/vozReleService.js';
 
-const RUTA_CONEXION = /^\/api\/asistentes\/(aac-00[12])\/voz\/sesiones\/([0-9a-f]{32})\/conexion$/;
+const RUTA_CONEXION = /^\/api\/asistentes\/(aac-00[123])\/voz\/sesiones\/([0-9a-f]{32})\/conexion$/;
 const PREFIJO_TICKET = 'ticket.';
 const PROTOCOLO_FIJO = 'voz.v1';
 const TEXTOS_ESTADO = Object.freeze({ 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found' });
