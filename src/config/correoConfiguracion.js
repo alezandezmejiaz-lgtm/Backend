@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import { esCorreoValido } from '../validators/registroValidator.js';
+import { crearTransporteGmailApi } from './correoGmailApi.js';
 
 export const VARIABLES_CORREO = Object.freeze(['SMTP_HOST', 'SMTP_PUERTO', 'SMTP_USUARIO', 'SMTP_CLAVE', 'SMTP_REMITENTE']);
 export const PUERTO_SEGURO = 465;
@@ -29,7 +30,17 @@ function remitenteValido(valor) {
   return partes !== null && esCorreoValido(partes[1]);
 }
 
+export const PROVEEDOR_GMAIL_API = 'gmail_api';
+export const VARIABLES_GMAIL_API = Object.freeze(['CORREO_PROVEEDOR', 'GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET', 'GMAIL_REFRESH_TOKEN', 'GMAIL_REMITENTE']);
+
+function leerConfiguracionGmailApi(entorno) {
+  const [, clienteId, clienteClave, tokenRefresco, remitente] = VARIABLES_GMAIL_API.map((nombre) => leerTexto(entorno, nombre));
+  if ([clienteId, clienteClave, tokenRefresco, remitente].includes(null) || !remitenteValido(remitente)) return null;
+  return Object.freeze({ proveedor: PROVEEDOR_GMAIL_API, clienteId, clienteClave, tokenRefresco, remitente });
+}
+
 export function leerConfiguracionCorreo(entorno) {
+  if (leerTexto(entorno, 'CORREO_PROVEEDOR') === PROVEEDOR_GMAIL_API) return leerConfiguracionGmailApi(entorno);
   const [host, puertoTexto, usuario, clave, remitente] = VARIABLES_CORREO.map((nombre) => leerTexto(entorno, nombre));
   if ([host, puertoTexto, usuario, clave, remitente].includes(null)) return null;
   if (!FORMATO_HOST.test(host) || !/^[0-9]{1,5}$/.test(puertoTexto) || !remitenteValido(remitente)) return null;
@@ -65,7 +76,7 @@ function conLimite(promesa, milisegundos) {
   return Promise.race([promesa, limite]).finally(() => clearTimeout(temporizador));
 }
 
-export function crearEnviadorCorreo({ configuracion, crearTransporte = (opciones) => nodemailer.createTransport(opciones), tiempoMaximoMs = TIEMPO_MAXIMO_MS } = {}) {
+export function crearEnviadorCorreo({ configuracion, crearTransporte = (opciones) => (opciones.proveedor === PROVEEDOR_GMAIL_API ? crearTransporteGmailApi(opciones) : nodemailer.createTransport(opciones)), tiempoMaximoMs = TIEMPO_MAXIMO_MS } = {}) {
   if (configuracion === null || configuracion === undefined) {
     return Object.freeze({
       configurado: false,
@@ -77,7 +88,7 @@ export function crearEnviadorCorreo({ configuracion, crearTransporte = (opciones
   if (typeof crearTransporte !== 'function') throw new TypeError('Transporte de correo no válido.');
   let transporte;
   const obtener = () => {
-    transporte ??= crearTransporte(opcionesTransporte(configuracion));
+    transporte ??= crearTransporte(configuracion.proveedor === PROVEEDOR_GMAIL_API ? configuracion : opcionesTransporte(configuracion));
     if (typeof transporte?.sendMail !== 'function') throw new ErrorCorreo('transporte_invalido');
     return transporte;
   };
