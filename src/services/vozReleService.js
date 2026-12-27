@@ -13,7 +13,7 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const MAXIMO_DELTA = 1048576;
 const MAXIMO_TEXTO_SALIDA = 4000;
 const MAXIMO_BYTES_RETENIDOS = 8388608;
-const nuevaSalida = () => ({ acumulada: '', retenidos: [], bytesRetenidos: 0, liberada: false, rechazada: false });
+const nuevaSalida = () => ({ acumulada: '', final: null, retenidos: [], bytesRetenidos: 0, liberada: false, rechazada: false });
 const ESTADOS_RESPUESTA = Object.freeze(['completed', 'cancelled', 'failed', 'incomplete']);
 const MENSAJE_NO_PERMITIDO = Object.freeze({ type: 'backend.error', codigo: 'mensaje_no_permitido' });
 
@@ -149,7 +149,7 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
       for (const evento of pendientes) entregar(evento);
     }
 
-    function rechazarSalida() {
+    function rechazarSalida(motivo = 'respuesta_no_conforme') {
       if (salida.rechazada) return;
       salida.rechazada = true;
       salida.retenidos = [];
@@ -160,20 +160,30 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
       if (itemSalida !== null) aProveedor({ type: 'conversation.item.delete', item_id: itemSalida });
       enviar({ type: 'response.cancelled' });
       enviar({ type: 'backend.rechazo', motivo: 'respuesta_no_conforme', texto: TEXTO_NO_CONFORME });
-      Promise.resolve().then(() => asistentes.registrarRespuestaNoConforme?.(idSesion)).catch(() => {});
+      Promise.resolve().then(() => asistentes.registrarRespuestaNoConforme?.(idSesion, motivo)).catch(() => {});
     }
 
     const salidaConforme = (texto) => evaluarSalidaVoz({ texto, pedidosAutorizados }).conforme === true;
 
-    function concluirSalida(final) {
-      if (salida.rechazada) return false;
-      if (typeof final === 'string' && !salida.liberada) salida.acumulada = final;
-      const texto = salida.acumulada;
-      if (!salidaConforme(texto)) {
+    function validarTranscripcion() {
+      const { acumulada, final } = salida;
+      const hayFinal = typeof final === 'string';
+      if (hayFinal && acumulada !== '' && final !== acumulada) {
+        rechazarSalida('transcripcion_inconsistente');
+        return false;
+      }
+      if ((hayFinal && !salidaConforme(final)) || !salidaConforme(acumulada)) {
         rechazarSalida();
         return false;
       }
+      return true;
+    }
+
+    function concluirSalida() {
+      if (salida.rechazada) return false;
       if (salida.liberada) return true;
+      if (!validarTranscripcion()) return false;
+      const texto = typeof salida.final === 'string' ? salida.final : salida.acumulada;
       if (salida.retenidos.length > 0 && texto.trim() === '') {
         rechazarSalida();
         return false;
@@ -251,14 +261,10 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
           reiniciarSalida();
           break;
         case 'response.output_audio.delta': {
-          if (descartarSalida || typeof evento.delta !== 'string' || evento.delta === '' || evento.delta.length > MAXIMO_DELTA || !BASE64.test(evento.delta)) break;
+          if (descartarSalida || salida.liberada || typeof evento.delta !== 'string' || evento.delta === '' || evento.delta.length > MAXIMO_DELTA || !BASE64.test(evento.delta)) break;
           respuestaEnCurso = true;
           recordarItem(evento);
           const delta = { type: evento.type, delta: evento.delta };
-          if (salida.liberada) {
-            entregar(delta);
-            break;
-          }
           salida.bytesRetenidos += evento.delta.length;
           if (salida.bytesRetenidos > MAXIMO_BYTES_RETENIDOS) {
             rechazarSalida();
@@ -279,16 +285,23 @@ export function crearVozReleService({ asistentes, verificarUsuarioActivo, progra
           break;
         }
         case 'response.output_audio_transcript.done':
-          if (descartarSalida) break;
+          if (descartarSalida || salida.liberada) break;
           recordarItem(evento);
           if (typeof evento.transcript === 'string') {
-            if (concluirSalida(evento.transcript)) entregar({ type: evento.type, transcript: evento.transcript });
-          } else concluirSalida(undefined);
+            salida.final = evento.transcript;
+            salida.bytesRetenidos += evento.transcript.length;
+            if (salida.bytesRetenidos > MAXIMO_BYTES_RETENIDOS) {
+              rechazarSalida();
+              break;
+            }
+            salida.retenidos.push({ type: evento.type, transcript: evento.transcript });
+            validarTranscripcion();
+          }
           break;
         case 'response.done': {
           if (salida.rechazada) break;
           respuestaEnCurso = false;
-          if (!descartarSalida && !concluirSalida(undefined)) break;
+          if (!descartarSalida && !concluirSalida()) break;
           const estado = evento.response?.status;
           enviar(ESTADOS_RESPUESTA.includes(estado) ? { type: evento.type, response: { status: estado } } : { type: evento.type });
           break;
