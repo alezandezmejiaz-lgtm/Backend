@@ -111,7 +111,7 @@ export function crearAdministracionController({ sesion, administracion, resolver
     ...(configuracion === undefined ? {} : {
       leerNegocio: manejar(async (req, res) => {
         const publica = await configuracion.leerPublica();
-        res.set('Cache-Control', 'public, max-age=60').status(200).json(publica);
+        res.set('Cache-Control', 'no-cache').status(200).json(publica);
       }),
       leerConfiguracion: manejar(async (req, res) => res.status(200).json(await configuracion.leerAdministrativa(res.locals.usuario))),
       actualizarConfiguracion: manejar(async (req, res) => res.status(200).json(await configuracion.actualizar(res.locals.usuario, req.body)))

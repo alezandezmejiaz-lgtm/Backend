@@ -73,7 +73,7 @@ async function montar(t, { conServicio = true, quitar = [], fallos = {}, filas =
     return cuerpo.token;
   };
   const sesionUsuario = async () => (await pedir('POST', '/api/usuarios/sesion', { cuerpo: { correo: 'titular@example.test', contrasena: CLAVE_USUARIO } })).cuerpo.token;
-  return { pedir, sesionAdmin, sesionUsuario, cuentas, auditorias, almacen, registros, filas };
+  return { pedir, sesionAdmin, sesionUsuario, cuentas, auditorias, almacen, registros, filas, servidor };
 }
 
 const resumen = ({ estado, cuerpo }) => [estado, cuerpo];
@@ -87,10 +87,13 @@ test('sin repositorios.configuracion las tres rutas no existen', async (t) => {
   for (const [metodo, ruta, cuerpo] of RUTAS) assert.deepEqual(resumen(await pedir(metodo, ruta, { token, cuerpo })), error(404, 'no_encontrado'), `${metodo} ${ruta}`);
 });
 
-test('GET /api/negocio es público y mínimo: sin datos bancarios, banca móvil nunca disponible, horarios normalizados y caché pública corta', async (t) => {
-  const { pedir, registros } = await montar(t);
+test('GET /api/negocio es público y mínimo: sin datos bancarios, banca móvil nunca disponible, horarios normalizados y revalidación con no-cache y ETag', async (t) => {
+  const { pedir, registros, servidor } = await montar(t);
   const r = await pedir('GET', '/api/negocio');
-  assert.deepEqual([r.estado, r.cabeceras.get('cache-control'), r.cabeceras.get('x-content-type-options')], [200, 'public, max-age=60', 'nosniff']);
+  assert.deepEqual([r.estado, r.cabeceras.get('cache-control'), r.cabeceras.get('x-content-type-options')], [200, 'no-cache', 'nosniff']);
+  assert.match(r.cabeceras.get('etag'), /^W\/"/);
+  const condicional = await fetch(`http://127.0.0.1:${servidor.address().port}/api/negocio`, { headers: { 'If-None-Match': r.cabeceras.get('etag') } });
+  assert.equal(condicional.status, 304);
   assert.deepEqual(r.cuerpo, {
     nombre_comercial: 'Licorería Junín Currinchero',
     direccion: 'Calle ficticia 123',

@@ -111,6 +111,10 @@ import { crearCodigoRestablecimiento } from '../utils/codigoRestablecimiento.js'
 // TSK-112 (RNF-080): resolvedor del origen real del cliente y lectura de su configuracion.
 import { crearResolvedorOrigen } from '../utils/origenCliente.js';
 import { leerConfiguracionProxy } from './origenProxy.js';
+import { crearCatalogoEventos } from '../services/catalogoEventosService.js';
+import { crearCatalogoEventosController } from '../controllers/catalogoEventosController.js';
+import { registrarRutasCatalogoEventos } from '../routes/catalogoEventosRoutes.js';
+import { crearPublicadorCambios } from '../middlewares/publicarCambios.js';
 import { declararReintentoPorVolumen, exigirReintentoEnAutenticacion } from '../middlewares/reintentoLimite.js';
 
 // TSK-116-C1: segmento de ruta que es un entero (con signo opcional), es decir, un identificador de cuenta, pedido o producto.
@@ -148,7 +152,7 @@ const IMAGEN_LOCAL = /^assets\/productos\/([a-z0-9-]+\.webp)$/;
 // TSK-118: "repositorios.restablecimiento" es opcional (leerCuentaParaRestablecer, leerUltimaEmision y actualizarPasswordHash); con el se registran OP7 (POST /api/admin/cuentas/:id/codigo-restablecimiento, permiso cuentas.acceso.restablecer) y OP8 (POST /api/usuarios/restablecimiento) y "entorno" debe traer RESTABLECIMIENTO_CLAVE (minimo 32 caracteres Unicode, distinta de las demas claves); sin el repositorio las rutas no existen y la clave no se exige.
 // TSK-118: "restablecimiento" (parametro) es opcional y solo sustituye el reloj (ahoraSegundos) y el generador del nonce en pruebas.
 // TSK-114: "entorno" debe traer REVOCACION_CLAVE (minimo 32 caracteres Unicode); sin ella la composicion falla cerrada. "repositorios.identidades" debe exponer buscarHashPorId y "repositorios.altas" existeSesionCerrada.
-export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, asistentes, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, destacados: opcionesDestacados, restablecimiento: opcionesRestablecimiento, ventas: opcionesVentas, presupuestoAsistentes, push, soporte: opcionesSoporte, correo: opcionesCorreo, origenesCors = ORIGENES_CORS_PREDETERMINADOS, entorno = process.env }) {
+export async function componerServidorLocal({ express, repositorios, catalogoService, catalogoPublico, asistentes, enTransaccion, almacen, cotizaciones, pedidos, pedidosAdmin, pedidosConsulta, coberturaValidacion, eventosCatalogo: opcionesEventos, destacados: opcionesDestacados, restablecimiento: opcionesRestablecimiento, ventas: opcionesVentas, presupuestoAsistentes, push, soporte: opcionesSoporte, correo: opcionesCorreo, origenesCors = ORIGENES_CORS_PREDETERMINADOS, entorno = process.env }) {
   if (!Array.isArray(origenesCors) || origenesCors.length < 1 || !origenesCors.every((origen) => typeof origen === 'string' && FORMATO_ORIGEN_CORS.test(origen))) throw new TypeError('Los origenes CORS deben ser una lista de origenes explicitos sin comodines.');
   // TSK-112: falla cerrada; sin CONFIAR_CLOUDFLARE='true' el origen es siempre la conexion directa y las cabeceras no se leen.
   const resolverOrigen = crearResolvedorOrigen(leerConfiguracionProxy(entorno));
@@ -159,6 +163,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   // TSK-118: falla cerrada; solo si se entregaron los repositorios de recuperacion se exige RESTABLECIMIENTO_CLAVE (la lectura lanza un mensaje fijo sin mostrar el valor).
   const claveRestablecimiento = repositorios.restablecimiento === undefined ? undefined : leerClaveRestablecimiento(entorno);
   const cobertura = cotizaciones === undefined && pedidos === undefined && coberturaValidacion === undefined ? undefined : leerCoberturaDeEntorno(entorno);
+  const eventosCatalogo = crearCatalogoEventos(opcionesEventos);
   // Fabrica limitadores en memoria con los mismos limites (RNF-014).
   const nuevoLimitador = () => crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 20, maximoFallosPorCuentaYOrigen: 5, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 });
   // Limitador del volumen general y del inicio de sesion administrativo.
@@ -288,7 +293,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   });
   // TSK-086 (E17) y TSK-087 (E1): CORS de cotizaciones y pedidos, solo para las rutas que se registran; mismo origen de Capacitor, solo POST y sin cookies.
   // TSK-091: /api/pedidos tambien se publica si se registran las consultas E2/E3 de la app (GET); /api/admin/* no lleva CORS (AdminWeb usa mismo origen por proxy).
-  const rutasConCors = [...(cotizaciones !== undefined ? ['/api/cotizaciones'] : []), ...(coberturaValidacion !== undefined ? ['/api/cobertura'] : []), ...(repositorios.configuracion !== undefined ? ['/api/negocio'] : []), ...(servicioDatosBancarios !== undefined ? ['/api/pagos'] : []), ...(servicioNotificaciones !== undefined ? ['/api/notificaciones'] : []), ...(servicioSoporte !== undefined ? ['/api/soporte'] : []), ...(catalogoPublico !== undefined ? ['/api/categorias', '/api/productos'] : []), ...(asistentes !== undefined ? ['/api/asistentes'] : []), ...(pedidos !== undefined || pedidosConsulta !== undefined ? ['/api/pedidos'] : [])];
+  const rutasConCors = [...(cotizaciones !== undefined ? ['/api/cotizaciones'] : []), ...(coberturaValidacion !== undefined ? ['/api/cobertura'] : []), ...(repositorios.configuracion !== undefined ? ['/api/negocio'] : []), ...(servicioDatosBancarios !== undefined ? ['/api/pagos'] : []), ...(servicioNotificaciones !== undefined ? ['/api/notificaciones'] : []), ...(servicioSoporte !== undefined ? ['/api/soporte'] : []), ...(catalogoPublico !== undefined ? ['/api/categorias', '/api/productos'] : []), '/api/catalogo', ...(asistentes !== undefined ? ['/api/asistentes'] : []), ...(pedidos !== undefined || pedidosConsulta !== undefined ? ['/api/pedidos'] : [])];
   // Metodos permitidos en /api/pedidos segun lo que realmente se registra: GET (consultas) y POST (registro).
   const metodosPedidos = [pedidosConsulta !== undefined || servicioVerificacionPagos !== undefined ? 'GET' : null, pedidos !== undefined ? 'POST' : null].filter(Boolean).join(',');
   // Solo se instala el manejador si hay alguna ruta registrada.
@@ -298,7 +303,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       // La respuesta depende del origen recibido.
       res.set('Vary', 'Origin');
       // Autoriza exclusivamente el origen de Capacitor; cotizaciones solo POST y pedidos los metodos registrados.
-      if (origenesCors.includes(req.headers.origin)) res.set({ 'Access-Control-Allow-Origin': req.headers.origin, 'Access-Control-Allow-Methods': req.baseUrl === '/api/pedidos' ? metodosPedidos : req.baseUrl === '/api/notificaciones' ? 'GET,POST,DELETE' : req.baseUrl === '/api/soporte' ? 'GET,POST' : req.baseUrl === '/api/negocio' || req.baseUrl === '/api/categorias' || req.baseUrl === '/api/productos' || req.baseUrl === '/api/pagos' ? 'GET' : req.baseUrl === '/api/asistentes' ? 'POST,DELETE' : 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
+      if (origenesCors.includes(req.headers.origin)) res.set({ 'Access-Control-Allow-Origin': req.headers.origin, 'Access-Control-Allow-Methods': req.baseUrl === '/api/pedidos' ? metodosPedidos : req.baseUrl === '/api/notificaciones' ? 'GET,POST,DELETE' : req.baseUrl === '/api/soporte' ? 'GET,POST' : req.baseUrl === '/api/negocio' || req.baseUrl === '/api/categorias' || req.baseUrl === '/api/productos' || req.baseUrl === '/api/pagos' || req.baseUrl === '/api/catalogo' ? 'GET' : req.baseUrl === '/api/asistentes' ? 'POST,DELETE' : 'POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Private-Network': 'true' });
       // La preflight termina sin cuerpo ni credenciales.
       if (req.method === 'OPTIONS') return res.set('Cache-Control', 'no-store').status(204).end();
       // Continua.
@@ -319,6 +324,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
     // Continua.
     return exigirReintentoEnAutenticacion(req, res, next);
   });
+  app.use(crearPublicadorCambios({ eventos: eventosCatalogo }));
   // CORS solo para el origen de la aplicacion Android y solo en el catalogo publico.
   app.use(['/api/demo', '/imagenes'], (req, res, next) => {
     // Autoriza el origen de Capacitor.
@@ -339,7 +345,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       // Traduce al formato que consume Android.
       const datos = filas.map((p) => ({ id: Number(p.id_producto), nombre: p.nombre, categoria: p.categoria.nombre, presentacion: p.presentacion ?? '', precio: Number(p.precio), disponible: p.disponible, stock: p.stock, imagen: IMAGEN_LOCAL.exec(p.imagen_url ?? '')?.[1] ?? '', imagenUrl: p.imagen_url?.startsWith('imagenes/') && NOMBRE_IMAGEN.test(p.imagen_url.slice(9)) ? p.imagen_url : '' }));
       // Identifica el origen real de los datos.
-      return res.json({ demo: true, origen: 'mysql', datos });
+      return res.set('Cache-Control', 'no-cache').json({ demo: true, origen: 'mysql', datos });
     } catch {
       // Sin detalles internos.
       return res.status(503).json({ error: 'no_disponible' });
@@ -364,6 +370,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   if (asistentes !== undefined || consumoAsistentes !== undefined) registrarRutasAsistentes({ app, express, controlador: crearAsistentesController({ sesionUsuario, sesionAdmin: sesion, asistentes, consumo: consumoAsistentes }) });
   if (typeof asistentes?.autorizarConexionVoz === 'function') registrarConexionVoz({ app, controlador: crearVozReleController({ origenesCors, rele: crearVozReleService({ asistentes, verificarUsuarioActivo: async (idUsuario) => { const identidad = await repositorios.identidades.buscarIdentidadPorId(idUsuario); return identidad?.estado === 'activo' && identidad?.rol === 'Usuario'; } }) }) });
   if (catalogoPublico !== undefined) registrarRutasCatalogoPublico({ app, controlador: crearCatalogoPublicoController({ catalogo: catalogoPublico, destacados: servicioDestacados }) });
+  registrarRutasCatalogoEventos({ app, controlador: crearCatalogoEventosController({ eventos: eventosCatalogo, resolverOrigen }), eventos: eventosCatalogo });
   if (servicioNotificaciones !== undefined) registrarRutasNotificaciones({ app, controlador: crearNotificacionesController({ sesionUsuario, sesionAdmin: sesion, notificaciones: servicioNotificaciones, push: push ?? crearPushBeams() }) });
   if (servicioVerificacionPagos !== undefined) registrarRutasVerificacionPago({ app, express, controlador: crearVerificacionPagoController({ sesion, verificacion: servicioVerificacionPagos }) });
   if (servicioDatosBancarios !== undefined) registrarRutasPago({ app, controlador: crearPagoController({ sesion: sesionUsuario, datosBancarios: servicioDatosBancarios }) });
