@@ -323,15 +323,15 @@ test('repositorio: SQL con parámetros enlazados, bloqueo FOR UPDATE, comprobaci
   await assert.rejects(inconsistente.listarCambiosPrecio({ idProducto: '1', pagina: 1, limite: 10 }), TypeError);
 });
 
-test('GET /api/admin/catalogo: cada producto incluye descripcion, marca y presentacion (null si no existen), conserva los campos anteriores y no expone costo, procedencia ni imagen', async (t) => {
+test('GET /api/admin/catalogo: cada producto incluye descripcion, marca, presentacion e imagen_url (null si no existen o no son válidas), conserva los campos anteriores y no expone costo ni procedencia', async (t) => {
   const m = await montar(t, { productos: [...PRODUCTOS, producto('4', { nombre: 'Sin datos', marca: null, descripcion: null, presentacion: null })] });
   const token = await m.admin();
   const r = await m.pedir('GET', '/api/admin/catalogo', { token });
   assert.equal(r.estado, 200);
-  assert.deepEqual(r.cuerpo.productos[0], { id: '1', idCategoria: '1', categoria: 'Vinos', nombre: 'Vino Tinto', descripcion: 'Descripción A', marca: 'Marca A', presentacion: '750 ml', precio: 12.5, activo: true, stock: 5, minimo: 1 });
-  assert.deepEqual(r.cuerpo.productos.at(-1), { id: '4', idCategoria: '1', categoria: 'Vinos', nombre: 'Sin datos', descripcion: null, marca: null, presentacion: null, precio: 12.5, activo: true, stock: 5, minimo: 1 });
-  for (const p of r.cuerpo.productos) assert.deepEqual(Object.keys(p).sort(), ['activo', 'categoria', 'descripcion', 'idCategoria', 'id', 'marca', 'minimo', 'nombre', 'precio', 'presentacion', 'stock'].sort());
-  assert.equal(/costo|procedencia|Oculta|imagen/i.test(JSON.stringify(r.cuerpo)), false);
+  assert.deepEqual(r.cuerpo.productos[0], { id: '1', idCategoria: '1', categoria: 'Vinos', nombre: 'Vino Tinto', descripcion: 'Descripción A', marca: 'Marca A', presentacion: '750 ml', precio: 12.5, activo: true, stock: 5, minimo: 1, imagen_url: IMAGEN_VIEJA });
+  assert.deepEqual(r.cuerpo.productos.at(-1), { id: '4', idCategoria: '1', categoria: 'Vinos', nombre: 'Sin datos', descripcion: null, marca: null, presentacion: null, precio: 12.5, activo: true, stock: 5, minimo: 1, imagen_url: IMAGEN_VIEJA });
+  for (const p of r.cuerpo.productos) assert.deepEqual(Object.keys(p), ['id', 'idCategoria', 'categoria', 'nombre', 'descripcion', 'marca', 'presentacion', 'precio', 'activo', 'stock', 'minimo', 'imagen_url']);
+  assert.equal(/costo|procedencia|Oculta/i.test(JSON.stringify(r.cuerpo)), false);
   assert.deepEqual(Object.keys(r.cuerpo).sort(), ['categorias', 'productos']);
   const editado = await m.pedir('PUT', `${RUTA}/1`, { token, cuerpo: { descripcion: 'Nueva descripción', marca: 'Nueva marca', presentacion: '1 L' } });
   assert.equal(editado.estado, 200);
@@ -339,12 +339,33 @@ test('GET /api/admin/catalogo: cada producto incluye descripcion, marca y presen
   assert.deepEqual([despues.descripcion, despues.marca, despues.presentacion], ['Nueva descripción', 'Nueva marca', '1 L']);
 });
 
-test('repositorio: el listado administrativo selecciona descripcion, marca y presentacion y nunca costo_adquisicion, procedencia ni imagen_url', async () => {
+test('GET /api/admin/catalogo: imagen_url es null si es NULL, ruta absoluta, con ../, URL externa o formato distinto de imagenes/<uuid>.webp', async (t) => {
+  const invalidas = [null, '/etc/passwd', 'C:\\datos\\foto.webp', '../imagenes/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.webp', 'imagenes/../aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.webp', 'https://externo.example.test/a.webp', 'http://externo.example.test/imagenes/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.webp', '//externo.example.test/a.webp', 'assets/productos/lager.webp', 'imagenes/foto.png', 'imagenes/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.webp\n'];
+  const productos = [producto('1', { nombre: 'Valida' }), ...invalidas.map((imagen_url, i) => producto(String(i + 2), { nombre: `Invalida ${i + 2}`, imagen_url }))];
+  const m = await montar(t, { productos });
+  const token = await m.admin();
+  const r = await m.pedir('GET', '/api/admin/catalogo', { token });
+  assert.equal(r.estado, 200);
+  assert.equal(r.cuerpo.productos.length, invalidas.length + 1);
+  const porNombre = new Map(r.cuerpo.productos.map((p) => [p.nombre, p.imagen_url]));
+  assert.equal(porNombre.get('Valida'), IMAGEN_VIEJA);
+  invalidas.forEach((valor, i) => assert.equal(porNombre.get(`Invalida ${i + 2}`), null, String(valor)));
+});
+
+test('servicio: consultar devuelve imagen_url válida, null para NULL y null para valores no válidos o de otro tipo', async () => {
+  const filas = [IMAGEN_VIEJA, null, undefined, '/abs/foto.webp', '../x.webp', 'https://externo.example.test/a.webp', 5, {}].map((imagen_url, i) => ({ id_producto: String(i + 1), id_categoria: '1', categoria: { nombre: 'Vinos' }, nombre: `P${i}`, descripcion: null, marca: null, presentacion: null, precio: '1.00', activo: true, inventario: null, imagen_url }));
+  const servicio = crearAdministracionService({ altas: {}, listados: { listarCategorias: async () => [], listarProductos: async () => filas }, enTransaccion: async (trabajo) => trabajo({}), almacen: {} });
+  const { productos } = await servicio.consultar();
+  assert.deepEqual(productos.map((p) => p.imagen_url), [IMAGEN_VIEJA, null, null, null, null, null, null, null]);
+  assert.deepEqual(Object.keys(productos[0]), ['id', 'idCategoria', 'categoria', 'nombre', 'descripcion', 'marca', 'presentacion', 'precio', 'activo', 'stock', 'minimo', 'imagen_url']);
+});
+
+test('repositorio: el listado administrativo selecciona descripcion, marca, presentacion e imagen_url y nunca costo_adquisicion ni procedencia', async () => {
   const consultas = [];
   const productoModel = { findAll: async (opciones) => { consultas.push(opciones); return []; } };
   const repo = crearAdministracionRepository({ categoriaModel: { name: 'categoria' }, productoModel, inventarioModel: { name: 'inventario' } });
   assert.deepEqual(await repo.listarProductos(), []);
-  assert.deepEqual(consultas[0].attributes, ['id_producto', 'id_categoria', 'nombre', 'descripcion', 'marca', 'presentacion', 'precio', 'activo']);
-  assert.equal(consultas[0].attributes.some((c) => ['costo_adquisicion', 'procedencia', 'imagen_url'].includes(c)), false);
+  assert.deepEqual(consultas[0].attributes, ['id_producto', 'id_categoria', 'nombre', 'descripcion', 'marca', 'presentacion', 'precio', 'activo', 'imagen_url']);
+  assert.equal(consultas[0].attributes.some((c) => ['costo_adquisicion', 'procedencia'].includes(c)), false);
   assert.deepEqual([consultas[0].limit, consultas[0].raw, consultas[0].nest], [200, true, true]);
 });

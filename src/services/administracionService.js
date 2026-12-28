@@ -37,6 +37,7 @@ const MAXIMO_INTENTOS = 3;
 
 const invalida = () => new ErrorAdministracion(400, 'entrada_invalida');
 const aPrecio = (valor) => Number(valor).toFixed(2);
+const imagenPublicaONull = (valor) => (typeof valor === 'string' && FORMATO_IMAGEN_PUBLICA.test(valor) ? valor : null);
 
 function textoLibre(valor, maximo) {
   if (typeof valor !== 'string' || !valor.isWellFormed()) throw invalida();
@@ -220,7 +221,7 @@ export function crearAdministracionService({ altas, listados, enTransaccion, alm
       // Categorias con identificador textual.
       categorias: categorias.map((c) => ({ id: String(c.id_categoria), nombre: c.nombre, descripcion: c.descripcion ?? '', activo: Boolean(c.activo) })),
       // Productos con precio numerico y existencias reales.
-      productos: productos.map((p) => ({ id: String(p.id_producto), idCategoria: String(p.id_categoria), categoria: p.categoria.nombre, nombre: p.nombre, descripcion: p.descripcion ?? null, marca: p.marca ?? null, presentacion: p.presentacion ?? null, precio: Number(p.precio), activo: Boolean(p.activo), stock: p.inventario?.stock_actual ?? 0, minimo: p.inventario?.stock_minimo ?? 0 })),
+      productos: productos.map((p) => ({ id: String(p.id_producto), idCategoria: String(p.id_categoria), categoria: p.categoria.nombre, nombre: p.nombre, descripcion: p.descripcion ?? null, marca: p.marca ?? null, presentacion: p.presentacion ?? null, precio: Number(p.precio), activo: Boolean(p.activo), stock: p.inventario?.stock_actual ?? 0, minimo: p.inventario?.stock_minimo ?? 0, imagen_url: imagenPublicaONull(p.imagen_url) })),
     };
   }
   // Activa o desactiva un producto existente en nombre del Administrador autenticado (RF-127).
