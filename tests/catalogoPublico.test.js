@@ -111,7 +111,7 @@ test('con catalogoPublico la ruta demo conserva su comportamiento y su formato',
 test('GET /api/categorias es público, solo lista categorías activas con datos mínimos y cabeceras de caché pública corta', async (t) => {
   const { pedir } = await montar(t);
   const r = await pedir('/api/categorias');
-  assert.deepEqual([r.estado, r.cabeceras.get('cache-control'), r.cabeceras.get('x-content-type-options'), r.cabeceras.get('content-type')], [200, 'public, max-age=30', 'nosniff', 'application/json; charset=utf-8']);
+  assert.deepEqual([r.estado, r.cabeceras.get('cache-control'), r.cabeceras.get('x-content-type-options'), r.cabeceras.get('content-type')], [200, 'no-cache', 'nosniff', 'application/json; charset=utf-8']);
   assert.deepEqual(r.cuerpo.datos.map((c) => c.nombre), ['Vinos', 'Cervezas', 'Destilados']);
   assert.deepEqual(Object.keys(r.cuerpo.datos[0]).sort(), ['descripcion', 'id_categoria', 'imagen_url', 'nombre']);
   assert.equal(JSON.stringify(r.cuerpo).includes('oculta'), false);
@@ -121,7 +121,7 @@ test('GET /api/categorias es público, solo lista categorías activas con datos 
 test('GET /api/productos: sin sesión, sin inactivos ni categorías inactivas, campos públicos exactos, sin costo ni existencias internas y paginación por id', async (t) => {
   const { pedir } = await montar(t);
   const r = await pedir('/api/productos');
-  assert.deepEqual([r.estado, r.cabeceras.get('cache-control')], [200, 'public, max-age=30']);
+  assert.deepEqual([r.estado, r.cabeceras.get('cache-control')], [200, 'no-cache']);
   assert.deepEqual(ids(r), ['1', '2', '3', '4', '7', '8']);
   assert.deepEqual(r.cuerpo.paginacion, { pagina: 1, limite: 20, total: 6 });
   assert.deepEqual(Object.keys(r.cuerpo.datos[0]).sort(), ['categoria', 'descripcion', 'disponible', 'id_categoria', 'id_producto', 'imagen_url', 'marca', 'nombre', 'precio', 'presentacion', 'stock_maximo_compra']);
@@ -210,7 +210,7 @@ test('entradas inválidas dan 400 entrada_invalida con no-store y sin consultar:
 test('detalle: producto visible con los mismos campos públicos; inexistente, inactivo o de categoría inactiva responden 404; identificador mal formado 400', async (t) => {
   const { pedir } = await montar(t);
   const r = await pedir('/api/productos/2');
-  assert.deepEqual([r.estado, r.cabeceras.get('cache-control')], [200, 'public, max-age=30']);
+  assert.deepEqual([r.estado, r.cabeceras.get('cache-control')], [200, 'no-cache']);
   assert.deepEqual(r.cuerpo, { id_producto: '2', nombre: 'Cerveza Lager', descripcion: 'Rubia ligera', marca: 'Pilsener', presentacion: '750 ml', precio: '1.75', imagen_url: null, id_categoria: '2', categoria: 'Cervezas', disponible: true, stock_maximo_compra: 99 });
   for (const id of ['5', '6', '999', '12345678901234567']) {
     const nada = await pedir(`/api/productos/${id}`);

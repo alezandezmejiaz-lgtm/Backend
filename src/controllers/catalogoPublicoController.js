@@ -7,7 +7,7 @@ export function crearCatalogoPublicoController({ catalogo, destacados }) {
   const manejar = (trabajo) => async (req, res) => {
     try {
       const cuerpo = await trabajo(req);
-      res.set('Cache-Control', 'public, max-age=30').status(200).json(cuerpo);
+      res.set('Cache-Control', 'no-cache').status(200).json(cuerpo);
     } catch (error) {
       if (!error?.estado) console.log(`Fallo interno: ${error?.name ?? 'error'}`);
       responderError(res, error);
