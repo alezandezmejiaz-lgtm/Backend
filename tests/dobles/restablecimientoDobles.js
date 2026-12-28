@@ -65,7 +65,7 @@ export function crearAlmacenRestablecimiento({ cuentas, auditorias, fallos = {} 
       // La última, o null si nunca hubo.
       const ultima = emisiones.at(-1);
       // Entrega solo huella y expiración.
-      return ultima === undefined ? null : { nonce_huella: ultima.detalle.nonce_huella, exp: ultima.detalle.exp };
+      return ultima === undefined ? null : { nonce_huella: ultima.detalle.nonce_huella, exp: ultima.detalle.exp, ...(typeof ultima.detalle.id_emision === 'string' && typeof ultima.detalle.codigo_huella === 'string' ? { id_emision: ultima.detalle.id_emision, codigo_huella: ultima.detalle.codigo_huella } : {}) };
     },
     // Cambia el hash solo si sigue siendo el leído y la cuenta está activa.
     async actualizarPasswordHash({ idUsuario, hashAnterior, hashNuevo, fecha }, t) {

@@ -70,7 +70,7 @@ test('proxy: la variable se declara en las listas de composición local y de int
 });
 
 test('proxy: las rutas de autenticación y recuperación se reconocen solo por método y ruta exactos', () => {
-  for (const [metodo, ruta] of [['POST', '/api/usuarios/sesion'], ['POST', '/api/admin/sesion'], ['POST', '/api/usuarios/registro'], ['POST', '/api/usuarios/restablecimiento'], ['POST', '/api/admin/cuentas/7/codigo-restablecimiento'], ['POST', '/API/USUARIOS/SESION/']]) assert.equal(esRutaAutenticacion(metodo, ruta), true, `${metodo} ${ruta}`);
+  for (const [metodo, ruta] of [['POST', '/api/usuarios/sesion'], ['POST', '/api/admin/sesion'], ['POST', '/api/usuarios/registro'], ['POST', '/api/usuarios/restablecimiento'], ['POST', '/api/usuarios/recuperacion/solicitud'], ['POST', '/api/admin/cuentas/7/codigo-restablecimiento'], ['POST', '/API/USUARIOS/SESION/']]) assert.equal(esRutaAutenticacion(metodo, ruta), true, `${metodo} ${ruta}`);
   for (const [metodo, ruta] of [['GET', '/api/usuarios/sesion'], ['DELETE', '/api/admin/sesion'], ['POST', '/api/usuarios/perfil'], ['POST', '/api/usuarios/sesion/otra'], ['POST', '/api/admin/cuentas/7/rol'], ['POST', undefined]]) assert.equal(esRutaAutenticacion(metodo, ruta), false, `${metodo} ${ruta}`);
 });
 

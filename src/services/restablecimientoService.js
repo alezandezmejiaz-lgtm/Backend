@@ -9,9 +9,31 @@ import { ErrorAdministracion } from './administracionService.js';
 // Valida que un identificador BIGINT llegue como texto canónico.
 import { esIdentificadorValido } from '../utils/identificador.js';
 // Vigencia, huella del nonce y comparación en tiempo constante de huellas.
-import { VIGENCIA_SEGUNDOS, huellaNonce, huellasNonceIguales } from '../utils/codigoRestablecimiento.js';
+import { VIGENCIA_SEGUNDOS, huellaNonce, huellasNonceIguales, normalizarCodigoCorto } from '../utils/codigoRestablecimiento.js';
+import { crearIntentosEmision } from '../utils/intentosEmision.js';
 // Acciones de auditoría compartidas con el repositorio.
 import { ACCION_CANJE, ACCION_EMISION, ACCION_RECHAZO } from '../repositories/restablecimientoRepository.js';
+
+import { createHash } from 'node:crypto';
+import { esCorreoValido } from '../validators/registroValidator.js';
+import { crearLimiteVentanas } from '../utils/limiteVentanas.js';
+
+const ASUNTO_RECUPERACION = 'Código para restablecer su contraseña - Licorería Junín Currinchero';
+const MAXIMO_TAREAS_RECUPERACION = 20;
+const MAXIMO_UNIDADES_ORIGEN = 100;
+const ORIGEN_DESCONOCIDO = 'origen-desconocido';
+const REGLAS_RECUPERACION_CORREO = Object.freeze([Object.freeze({ ventanaSegundos: 900, maximo: 3 }), Object.freeze({ ventanaSegundos: 86400, maximo: 10 })]);
+const REGLAS_RECUPERACION_ORIGEN = Object.freeze([Object.freeze({ ventanaSegundos: 3600, maximo: 10 })]);
+
+const textoCorreoRecuperacion = (codigo) => `Licorería Junín Currinchero\n\nSe solicitó restablecer la contraseña de su cuenta.\n\nSu código de recuperación es:\n\n${codigo}\n\nEscríbalo en la aplicación (las letras pueden ir en mayúsculas o minúsculas). Tiene una vigencia de 15 minutos y solo puede usarse una vez. Si solicita otro código, solo el más reciente es válido.\n\nSi usted no lo solicitó, ignore este mensaje: su contraseña actual no cambiará. Nunca comparta este código con nadie.\n`;
+
+const huellaCorreo = (correo) => createHash('sha256').update(correo, 'utf8').digest('hex');
+
+const esEmisionCorta = (emision) => emision !== null && typeof emision === 'object' && typeof emision.id_emision === 'string' && typeof emision.codigo_huella === 'string';
+
+const programarEnSegundoPlano = (tarea) => { setImmediate(tarea); };
+
+const registrarFalloRecuperacion = (motivo) => { console.log(`Recuperacion de contrasena: ${motivo}`); };
 
 // Longitud mínima de la contraseña nueva, en caracteres (igual que el registro).
 const MINIMO_CONTRASENA = 8;
@@ -57,7 +79,7 @@ const esTextoCodificable = (valor) => typeof valor === 'string' && valor.isWellF
 // Crea el servicio; todas las dependencias se inyectan y ninguna tiene valor por defecto.
 // "cuentaRepository" busca por correo; "identidadRepository" lee el hash del Administrador; "repositorio" es el de restablecimiento.
 // TSK-118-C1: "hashReferencia" es un hash Argon2id sin cuenta asociada (patrón de autenticacionService.js) que iguala el trabajo del canje cuando no hay hash propio que comparar.
-export function crearRestablecimientoService({ repositorio, cuentaRepository, identidadRepository, enTransaccion, crearAuditoria, verificarContrasena, generarHash, hashReferencia, codigos, limitadorEmision, limitadorReautenticacion, limitadorCanje, ahoraSegundos } = {}) { // El objeto vacío lleva al error de composición.
+export function crearRestablecimientoService({ repositorio, cuentaRepository, identidadRepository, enTransaccion, crearAuditoria, verificarContrasena, generarHash, hashReferencia, codigos, limitadorEmision, limitadorReautenticacion, limitadorCanje, ahoraSegundos, enviador, programar = programarEnSegundoPlano, registrarFallo = registrarFalloRecuperacion } = {}) { // El objeto vacío lleva al error de composición.
   // Sin todas las operaciones no se puede garantizar atomicidad, uso único ni límites: no se compone (falla cerrada).
   const completo =
     // Las tres operaciones del repositorio de restablecimiento deben ser funciones: lecturas bloqueadas, última emisión y cambio condicionado.
@@ -215,10 +237,11 @@ export function crearRestablecimientoService({ repositorio, cuentaRepository, id
       const hashNuevo = await generarHash(cuerpo.contrasena_nueva);
       // Interpreta el código; un código con forma inválida produce null.
       const datos = codigos.analizar(cuerpo.codigo);
+      const corto = datos === null && typeof codigos.verificarCorto === 'function' && !/^r1\./iu.test(cuerpo.codigo) ? normalizarCodigoCorto(cuerpo.codigo) : null;
       // Un correo vacío, largo, con forma inválida o mal formado nunca corresponde a una cuenta.
       const correoValido = cuerpo.correo !== '' && esTextoCodificable(cuerpo.correo) && Array.from(cuerpo.correo).length <= MAXIMO_CORREO && FORMATO_CORREO.test(cuerpo.correo);
       // Lee la cuenta por correo (se guarda en minúsculas) solo si el código y el correo tienen forma válida; las lecturas a la base son solo las de cada rama.
-      const cuenta = datos !== null && correoValido ? await cuentaRepository.buscarCuentaPorCorreo(cuerpo.correo.toLowerCase()) : null;
+      const cuenta = (datos !== null || corto !== null) && correoValido ? await cuentaRepository.buscarCuentaPorCorreo(cuerpo.correo.toLowerCase()) : null;
       // Hash propio utilizable de la cuenta encontrada, si lo hay.
       const hashPropio = typeof cuenta?.password_hash === 'string' && cuenta.password_hash !== '' ? cuenta.password_hash : null;
       // TSK-118-C1: el trabajo costoso que se iguala en TODA rama (éxito o cualquier rechazo) es solo el criptográfico: un hash Argon2id de la contraseña nueva (arriba) y una verificación Argon2id.
@@ -235,6 +258,13 @@ export function crearRestablecimientoService({ repositorio, cuentaRepository, id
       }
       // La cuenta debe existir, ser la del código, de rol Usuario y estar activa, y el MAC debe corresponder al hash vigente con la vigencia válida.
       const preaprobado = datos !== null && correoValido && typeof cuenta === 'object' && cuenta !== null && cuenta.id_usuario === datos.idUsuario && ROLES_ELEGIBLES.includes(cuenta.rol) && cuenta.estado === ESTADO_ACTIVO && hashPropio !== null && codigos.verificar({ datos, passwordHash: hashPropio });
+      let preaprobadoCorto = false;
+      if (corto !== null && correoValido && typeof cuenta === 'object' && cuenta !== null && cuenta.rol === 'Usuario' && cuenta.estado === ESTADO_ACTIVO && hashPropio !== null) {
+        const vigente = await repositorio.leerUltimaEmision(cuenta.id_usuario);
+        if (esEmisionCorta(vigente) && intentosEmision.reservar(`${huellaCorreo(cuerpo.correo.toLowerCase())}:${vigente.id_emision}`, vigente.exp)) {
+          preaprobadoCorto = codigos.verificarCorto({ idUsuario: cuenta.id_usuario, idEmision: vigente.id_emision, exp: vigente.exp, passwordHash: hashPropio, codigo: corto, huella: vigente.codigo_huella });
+        }
+      }
       // Resultado de la verificación y del cambio: true solo si el canje se confirmó.
       let canjeado = false;
       // Solo un código preaprobado intenta el cambio.
@@ -260,6 +290,18 @@ export function crearRestablecimientoService({ repositorio, cuentaRepository, id
           // El cambio y su auditoría se confirman juntos.
           return true;
         });
+      } else if (preaprobadoCorto) {
+        canjeado = await enTransaccion(async (t) => {
+          const bloqueada = await repositorio.leerCuentaParaRestablecer(cuenta.id_usuario, t);
+          if (bloqueada === null || bloqueada.rol !== 'Usuario' || bloqueada.estado !== ESTADO_ACTIVO) return false;
+          const ultima = await repositorio.leerUltimaEmision(bloqueada.id_usuario, t);
+          if (!esEmisionCorta(ultima) || !codigos.verificarCorto({ idUsuario: bloqueada.id_usuario, idEmision: ultima.id_emision, exp: ultima.exp, passwordHash: bloqueada.password_hash, codigo: corto, huella: ultima.codigo_huella })) return false;
+          const fecha = ahoraFecha();
+          const afectadas = await repositorio.actualizarPasswordHash({ idUsuario: bloqueada.id_usuario, hashAnterior: bloqueada.password_hash, hashNuevo, fecha }, t);
+          if (afectadas !== 1) return false;
+          await crearAuditoria({ id_usuario: bloqueada.id_usuario, accion: ACCION_CANJE, entidad: 'usuarios', id_registro: bloqueada.id_usuario, fecha, detalle: { resultado: 'exito' }, created_at: fecha }, t);
+          return true;
+        });
       }
       // Éxito: los éxitos no cuentan contra el limitador.
       if (canjeado) {
@@ -283,6 +325,74 @@ export function crearRestablecimientoService({ repositorio, cuentaRepository, id
     }
   }
 
+  const intentosEmision = crearIntentosEmision({ ahoraSegundos });
+  const recuperacionDisponible = typeof enviador?.enviar === 'function' && typeof programar === 'function' && typeof registrarFallo === 'function' && typeof codigos.emitirCorto === 'function' && typeof codigos.verificarCorto === 'function';
+  const limiteCorreoRecuperacion = recuperacionDisponible ? crearLimiteVentanas({ ahoraSegundos, reglas: REGLAS_RECUPERACION_CORREO }) : undefined;
+  const limiteOrigenRecuperacion = recuperacionDisponible ? crearLimiteVentanas({ ahoraSegundos, reglas: REGLAS_RECUPERACION_ORIGEN }) : undefined;
+  let tareasRecuperacion = 0;
+
+  async function emitirYEnviarRecuperacion(correo) {
+    if (enviador.configurado !== true) {
+      registrarFallo('correo_no_configurado');
+      return;
+    }
+    const cuenta = await cuentaRepository.buscarCuentaPorCorreo(correo);
+    if (cuenta === null || typeof cuenta !== 'object' || cuenta.rol !== 'Usuario' || cuenta.estado !== ESTADO_ACTIVO) return;
+    const emitido = await enTransaccion(async (t) => {
+      const bloqueada = await repositorio.leerCuentaParaRestablecer(cuenta.id_usuario, t);
+      if (bloqueada === null || bloqueada.rol !== 'Usuario' || bloqueada.estado !== ESTADO_ACTIVO) return null;
+      const generado = codigos.emitirCorto({ idUsuario: bloqueada.id_usuario, passwordHash: bloqueada.password_hash });
+      const fecha = ahoraFecha();
+      await crearAuditoria({ id_usuario: bloqueada.id_usuario, accion: ACCION_EMISION, entidad: 'usuarios', id_registro: bloqueada.id_usuario, fecha, detalle: { resultado: 'exito', rol_destino: 'Usuario', canal: 'correo', formato: 'corto', vigencia_segundos: VIGENCIA_SEGUNDOS, nonce_huella: generado.nonceHuella, exp: generado.exp, id_emision: generado.idEmision, codigo_huella: generado.codigoHuella }, created_at: fecha }, t);
+      return generado;
+    });
+    if (emitido === null) return;
+    try {
+      await enviador.enviar({ destino: correo, asunto: ASUNTO_RECUPERACION, texto: textoCorreoRecuperacion(emitido.codigoVisible) });
+    } catch {
+      registrarFallo('envio_fallido');
+    }
+  }
+
+  function programarRecuperacion(correo) {
+    if (tareasRecuperacion >= MAXIMO_TAREAS_RECUPERACION) {
+      registrarFallo('saturado');
+      return;
+    }
+    tareasRecuperacion += 1;
+    const tarea = async () => {
+      try {
+        await emitirYEnviarRecuperacion(correo);
+      } catch {
+        try { registrarFallo('fallo_interno'); } catch { return; }
+      } finally {
+        tareasRecuperacion -= 1;
+      }
+    };
+    try {
+      programar(tarea);
+    } catch {
+      tareasRecuperacion -= 1;
+    }
+  }
+
+  function solicitarRecuperacion(entrada, origen) {
+    const cuerpo = leerCuerpoCerrado(entrada, ['correo']);
+    if (cuerpo === null || !esCorreoValido(cuerpo.correo)) return { resultado: 'entrada_invalida' };
+    const correo = cuerpo.correo.toLowerCase();
+    const claveCorreo = huellaCorreo(correo);
+    const claveOrigen = typeof origen === 'string' && origen !== '' && origen.length <= MAXIMO_UNIDADES_ORIGEN ? origen : ORIGEN_DESCONOCIDO;
+    const porCorreo = limiteCorreoRecuperacion.comprobar(claveCorreo);
+    const porOrigen = limiteOrigenRecuperacion.comprobar(claveOrigen);
+    if (!porCorreo.admitido || !porOrigen.admitido) {
+      return { resultado: 'demasiados_intentos', reintentoSegundos: Math.max(porCorreo.reintentoSegundos ?? 0, porOrigen.reintentoSegundos ?? 0) };
+    }
+    limiteCorreoRecuperacion.anotar(claveCorreo);
+    limiteOrigenRecuperacion.anotar(claveOrigen);
+    programarRecuperacion(correo);
+    return { resultado: 'aceptada' };
+  }
+
   // El objeto congelado impide sustituir las operaciones por otras que omitan los controles.
-  return Object.freeze({ emitir, restablecer });
+  return Object.freeze({ emitir, restablecer, ...(recuperacionDisponible ? { solicitarRecuperacion } : {}) });
 }

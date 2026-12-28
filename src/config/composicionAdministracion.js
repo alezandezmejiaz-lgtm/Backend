@@ -202,6 +202,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
   // TSK-116: servicio de verificacion de edad presencial; solo existe si se entregaron sus lecturas, y su escritura usa la auditoria y la transaccion de la composicion.
   const verificacionEdad = repositorios.edad === undefined ? undefined : crearVerificacionEdadService({ repositorio: repositorios.edad, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t) });
   const servicioPerfilUsuario = repositorios.perfilUsuario === undefined ? undefined : crearPerfilUsuarioService({ repositorio: repositorios.perfilUsuario, identidadRepository: repositorios.identidades, verificarContrasena, generarHash, enTransaccion, crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t), limitador: limitadorUsuario });
+  const enviadorCorreo = crearEnviadorCorreo({ configuracion: leerConfiguracionCorreo(entorno), crearTransporte: opcionesCorreo?.crearTransporte });
   const servicioCambioCorreo = typeof repositorios.perfilUsuario?.actualizarCorreo !== 'function' ? undefined : (() => {
     const ahoraSegundosCorreo = opcionesCorreo?.ahoraSegundos ?? (() => Math.floor(Date.now() / 1000));
     let claveCorreo;
@@ -217,7 +218,7 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       enTransaccion,
       crearAuditoria: (datos, t) => repositorios.altas.crearAuditoria(datos, t),
       limitador: crearLimitadorIntentos({ ahora: () => Math.floor(performance.now()), ventanaFallosMs: 900000, maximoFallosPorOrigen: 3, maximoFallosPorCuentaYOrigen: 3, ventanaVolumenMs: 60000, maximoVolumenPorOrigen: 300, maximoClaves: 1000, maximoTrabajos: 4, maximoUnidadesClave: 400 }),
-      enviador: crearEnviadorCorreo({ configuracion: leerConfiguracionCorreo(entorno), crearTransporte: opcionesCorreo?.crearTransporte }),
+      enviador: enviadorCorreo,
       solicitudes: claveCorreo === undefined ? undefined : crearSolicitudCorreo({ clave: claveCorreo, ahoraSegundos: ahoraSegundosCorreo }),
       generarCodigo: opcionesCorreo?.generarCodigo,
       ahoraSegundos: ahoraSegundosCorreo
@@ -273,7 +274,9 @@ export async function componerServidorLocal({ express, repositorios, catalogoSer
       // Limitador del canje por correo y origen, con los mismos limites que el inicio de sesion.
       limitadorCanje: nuevoLimitador(),
       // Reloj del servidor.
-      ahoraSegundos
+      ahoraSegundos,
+      enviador: enviadorCorreo,
+      programar: opcionesRestablecimiento?.programar
     });
   })();
   // Aplicacion HTTP.

@@ -50,6 +50,14 @@ export function crearUsuarioController({ registro, sesion, resolverOrigen = orig
         if (resultado === 'restablecido') return res.status(200).json({ restablecido: true });
         // Traduce el rechazo; cualquier otro resultado se informa como no disponible.
         return Object.hasOwn(ESTADOS_RESTABLECIMIENTO, resultado) ? res.status(ESTADOS_RESTABLECIMIENTO[resultado]).json({ error: resultado }) : res.status(503).json({ error: 'no_disponible' });
+      }),
+      ...(typeof restablecimiento.solicitarRecuperacion !== 'function' ? {} : {
+        solicitarRecuperacion: manejar(async (req, res) => {
+          const { resultado, reintentoSegundos } = await restablecimiento.solicitarRecuperacion(req.body, origenDe(req));
+          if (resultado === 'aceptada') return res.status(202).json({ solicitud: 'aceptada' });
+          if (resultado === 'demasiados_intentos') res.set('Retry-After', String(Number.isSafeInteger(reintentoSegundos) && reintentoSegundos > 0 ? reintentoSegundos : 900));
+          return Object.hasOwn(ESTADOS_RESTABLECIMIENTO, resultado) ? res.status(ESTADOS_RESTABLECIMIENTO[resultado]).json({ error: resultado }) : res.status(503).json({ error: 'no_disponible' });
+        })
       })
     }),
     ...(perfilUsuario === undefined && direcciones === undefined ? {} : {

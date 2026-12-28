@@ -6,6 +6,7 @@ export function registrarRutasUsuario({ app, express, controlador }) {
   app.post('/api/usuarios/registro', corto, controlador.registrar);
   // TSK-118 (OP8): canje publico del codigo de restablecimiento; solo se registra si el controlador lo ofrece. Hereda el CORS, el limite de volumen y el cuerpo de 4 kb de /api/usuarios.
   if (typeof controlador.restablecer === 'function') app.post('/api/usuarios/restablecimiento', corto, controlador.restablecer);
+  if (typeof controlador.solicitarRecuperacion === 'function') app.post('/api/usuarios/recuperacion/solicitud', corto, controlador.solicitarRecuperacion);
   if (typeof controlador.cambiarContrasena === 'function') {
     app.put('/api/usuarios/contrasena', controlador.autenticarUsuario, corto, controlador.cambiarContrasena);
     app.patch('/api/usuarios/perfil', controlador.autenticarUsuario, corto, controlador.actualizarPerfil);

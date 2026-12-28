@@ -3,7 +3,7 @@
 // Formato (alfabeto [A-Za-z0-9._-], máximo 512 caracteres): r1.<id_usuario>.<exp>.<nonce>.<mac>
 
 // Primitivas de Node: HMAC, SHA-256, aleatoriedad criptográfica y comparación de tiempo constante.
-import { createHash, createHmac, createSecretKey, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, createSecretKey, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 // Validación del identificador BIGINT expresado como texto.
 import { esIdentificadorValido } from './identificador.js';
 
@@ -22,10 +22,27 @@ const BYTES_NONCE = 16;
 // Longitud mínima de la clave en bytes: 256 bits.
 const BYTES_MINIMOS_CLAVE = 32;
 
+const ALFABETO_CORTO = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const LONGITUD_CORTO = 8;
+const FORMATO_CORTO = /^[0-9A-HJKMNP-TV-Z]{8}$/;
+const ENTRADA_CORTA = /^[0-9A-Za-z\s-]{1,64}$/;
+const FORMATO_ID_EMISION = /^[0-9a-f]{32}$/;
+const FORMATO_HUELLA = /^[0-9a-f]{64}$/;
+const VERSION_CORTO = 'c1';
+const PROPOSITO_CORTO = 'recuperacion-corta';
+
+const generarSimbolosCortos = () => Array.from({ length: LONGITUD_CORTO }, () => ALFABETO_CORTO[randomInt(0, ALFABETO_CORTO.length)]).join('');
+
+export function normalizarCodigoCorto(valor) {
+  if (typeof valor !== 'string' || !ENTRADA_CORTA.test(valor)) return null;
+  const limpio = valor.toUpperCase().replace(/[\s-]/gu, '').replace(/O/gu, '0').replace(/[IL]/gu, '1');
+  return FORMATO_CORTO.test(limpio) ? limpio : null;
+}
+
 // Crea el emisor y verificador de códigos; la clave y el reloj se inyectan y la clave queda encapsulada.
-export function crearCodigoRestablecimiento({ clave, ahoraSegundos, generarNonce = () => randomBytes(BYTES_NONCE) } = {}) {
+export function crearCodigoRestablecimiento({ clave, ahoraSegundos, generarNonce = () => randomBytes(BYTES_NONCE), generarCodigoCorto = generarSimbolosCortos, generarIdEmision = () => randomBytes(16).toString('hex') } = {}) {
   // Exige una clave binaria de al menos 256 bits y un reloj; sin ellos no se compone (falla cerrada).
-  if (!(clave instanceof Uint8Array) || clave.byteLength < BYTES_MINIMOS_CLAVE || typeof ahoraSegundos !== 'function' || typeof generarNonce !== 'function') {
+  if (!(clave instanceof Uint8Array) || clave.byteLength < BYTES_MINIMOS_CLAVE || typeof ahoraSegundos !== 'function' || typeof generarNonce !== 'function' || typeof generarCodigoCorto !== 'function' || typeof generarIdEmision !== 'function') {
     // Mensaje fijo que no revela la clave.
     throw new TypeError('Configuración de restablecimiento no válida.');
   }
@@ -104,8 +121,38 @@ export function crearCodigoRestablecimiento({ clave, ahoraSegundos, generarNonce
     return macCorrecto && vigente;
   }
 
+  function calcularHuellaCorta(idUsuario, idEmision, exp, passwordHash, codigoNormalizado) {
+    const huellaHash = createHmac('sha256', llave).update(`hash\n${passwordHash}`, 'utf8').digest('hex');
+    return createHmac('sha256', llave).update([PROPOSITO_CORTO, VERSION_CORTO, idUsuario, idEmision, String(exp), huellaHash, codigoNormalizado].join('\n'), 'utf8').digest();
+  }
+
+  function emitirCorto({ idUsuario, passwordHash } = {}) {
+    if (!esIdentificadorValido(idUsuario) || typeof passwordHash !== 'string' || passwordHash === '') throw new TypeError('Datos no válidos para emitir.');
+    const codigo = generarCodigoCorto();
+    if (normalizarCodigoCorto(codigo) !== codigo) throw new TypeError('Código no válido.');
+    const idEmision = generarIdEmision();
+    if (typeof idEmision !== 'string' || !FORMATO_ID_EMISION.test(idEmision)) throw new TypeError('Identificador de emisión no válido.');
+    const bytesNonce = generarNonce();
+    if (!(bytesNonce instanceof Uint8Array) || bytesNonce.byteLength !== BYTES_NONCE) throw new TypeError('Nonce no válido.');
+    const exp = leerEpoca() + VIGENCIA_SEGUNDOS;
+    const codigoHuella = calcularHuellaCorta(idUsuario, idEmision, exp, passwordHash, codigo).toString('hex');
+    return { codigo, codigoVisible: `${codigo.slice(0, 4)}-${codigo.slice(4)}`, idEmision, exp, codigoHuella, nonceHuella: huellaNonce(Buffer.from(bytesNonce).toString('base64url')) };
+  }
+
+  function verificarCorto({ idUsuario, idEmision, exp, passwordHash, codigo, huella } = {}) {
+    const normalizado = normalizarCodigoCorto(codigo);
+    const forma = esIdentificadorValido(idUsuario) && typeof idEmision === 'string' && FORMATO_ID_EMISION.test(idEmision) && Number.isSafeInteger(exp) && typeof passwordHash === 'string' && passwordHash !== '' && normalizado !== null && typeof huella === 'string' && FORMATO_HUELLA.test(huella);
+    if (!forma) return false;
+    const esperado = calcularHuellaCorta(idUsuario, idEmision, exp, passwordHash, normalizado);
+    const recibido = Buffer.from(huella, 'hex');
+    const coincide = recibido.byteLength === esperado.byteLength && timingSafeEqual(recibido, esperado);
+    const ahora = leerEpoca();
+    const vigente = ahora < exp && exp - ahora <= VIGENCIA_SEGUNDOS;
+    return coincide && vigente;
+  }
+
   // Expone las tres operaciones; la clave queda encapsulada y el objeto no admite cambios.
-  return Object.freeze({ emitir, analizar, verificar });
+  return Object.freeze({ emitir, analizar, verificar, emitirCorto, verificarCorto });
 }
 
 // SHA-256 en hexadecimal del nonce recibido como texto base64url; es lo único del nonce que puede auditarse (nunca el nonce ni el código).

@@ -116,7 +116,7 @@ export function crearRestablecimientoRepository({ usuarioModel, rolModel, audito
       // Exige la forma que escribe la emisión: huella de nonce de 64 hexadecimales y expiración entera.
       if (detalle === null || typeof detalle !== 'object' || typeof detalle.nonce_huella !== 'string' || !Number.isSafeInteger(detalle.exp)) throw new TypeError('Detalle inconsistente.');
       // Entrega solo lo necesario para comparar.
-      return { nonce_huella: detalle.nonce_huella, exp: detalle.exp };
+      return { nonce_huella: detalle.nonce_huella, exp: detalle.exp, ...(typeof detalle.id_emision === 'string' && typeof detalle.codigo_huella === 'string' ? { id_emision: detalle.id_emision, codigo_huella: detalle.codigo_huella } : {}) };
     } catch { // No conserva el error original.
       // Un fallo nunca se presenta como «sin emisión».
       throw new ErrorRestablecimientoRepository('consulta_fallida');

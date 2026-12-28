@@ -3,7 +3,7 @@ export const REINTENTO_VOLUMEN_SEGUNDOS = 60;
 export const REINTENTO_AUTENTICACION_SEGUNDOS = 900;
 
 const RUTAS_AUTENTICACION = Object.freeze([
-  ['POST', /^\/api\/usuarios\/(?:sesion|registro|restablecimiento)\/?$/i],
+  ['POST', /^\/api\/usuarios\/(?:sesion|registro|restablecimiento|recuperacion\/solicitud)\/?$/i],
   ['POST', /^\/api\/admin\/sesion\/?$/i],
   ['POST', /^\/api\/admin\/cuentas\/[^/]+\/codigo-restablecimiento\/?$/i]
 ]);
